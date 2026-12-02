@@ -11,6 +11,13 @@ Both HSMs receive account keys and were tested with KEKs of 2048, 3072, and 4096
 
 This page covers what is common to every HSM: the call sequence, the templates, and the format conversions. The vendor guides only list what is specific to each HSM.
 
+Cloud KMSs import the same blob through their own APIs instead of PKCS#11. They have no BIP-32, so they take a single-key account or one HD wallet account, not a seed:
+
+| Cloud KMS | Guide |
+| --- | --- |
+| AWS KMS | [AWS-KMS-integration.md](AWS-KMS-integration.md) |
+| Azure Key Vault | [Azure-Key-Vault-integration.md](Azure-Key-Vault-integration.md) |
+
 ## How It Works
 
 vault-blockchain has no PKCS#11 code. The HSM side is done with the HSM's own tools or a small program that calls PKCS#11. Two PKCS#11 unwrap operations consume exactly the bytes of the `.byok` ciphertext, so no HSM needs `CKM_RSA_AES_KEY_WRAP`:
