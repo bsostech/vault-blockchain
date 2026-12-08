@@ -20,6 +20,7 @@ package byok
 import (
 	"crypto/ecdsa"
 	"crypto/rsa"
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -32,12 +33,23 @@ import (
 	"github.com/bsostech/vault-blockchain/pkg/utils"
 )
 
+// Output formats of an export call.
+const (
+	// FormatBYOK returns the whole .byok file as byok_blob. It is the default.
+	FormatBYOK = "byok"
+	// FormatCiphertext returns only the wrapped key, the .byok ciphertext without the JSON envelope, as
+	// wrapped_key. It is what AWS KMS, Google Cloud KMS, and PKCS#11 unwrap take.
+	FormatCiphertext = "ciphertext"
+)
+
 // ExportRequest is the validated receiving side of an export call.
 type ExportRequest struct {
 	// KID identifies the receiving KEK and is written to the blob header.
 	KID string
 	// KEK is the receiving KEK public key the plaintext is wrapped for.
 	KEK *rsa.PublicKey
+	// Format is FormatBYOK or FormatCiphertext.
+	Format string
 }
 
 // ExportFields returns the request fields shared by every export path, merged with the path's own fields.
@@ -53,6 +65,12 @@ func ExportFields(pathFields map[string]*framework.FieldSchema) map[string]*fram
 			Required:    true,
 			Description: "Receiving KEK public key as PEM (RSA 2048, 3072, or 4096 bits).",
 		},
+		"format": {
+			Type:    framework.TypeString,
+			Default: FormatBYOK,
+			Description: "Output format: byok (default) returns the whole .byok file as byok_blob; ciphertext " +
+				"returns only the wrapped key as wrapped_key, for receivers that take it without the envelope.",
+		},
 	}
 	for name, schema := range pathFields {
 		fields[name] = schema
@@ -60,10 +78,14 @@ func ExportFields(pathFields map[string]*framework.FieldSchema) map[string]*fram
 	return fields
 }
 
-// ParseExportRequest validates kid and kek_public_key_pem. When they are invalid it returns the error
+// ParseExportRequest validates kid, kek_public_key_pem, and format. When they are invalid it returns the error
 // response to send back instead of an ExportRequest.
 func ParseExportRequest(data *framework.FieldData) (*ExportRequest, *logical.Response) {
 	wrapper := model.NewFieldDataWrapper(data)
+	format := wrapper.GetString("format", FormatBYOK)
+	if format != FormatBYOK && format != FormatCiphertext {
+		return nil, logical.ErrorResponse("format must be %s or %s", FormatBYOK, FormatCiphertext)
+	}
 	kid := strings.TrimSpace(wrapper.GetString("kid", ""))
 	if kid == "" {
 		return nil, logical.ErrorResponse("kid is required")
@@ -80,15 +102,30 @@ func ParseExportRequest(data *framework.FieldData) (*ExportRequest, *logical.Res
 		// A 400 from RespondCode is a plain error response; build it directly so no error can be dropped.
 		return nil, logical.ErrorResponse("%s: %s", "invalid_kek_public_key", InvalidKEKPublicKeyMessage)
 	}
-	return &ExportRequest{KID: kid, KEK: kekPub}, nil
+	return &ExportRequest{KID: kid, KEK: kekPub, Format: format}, nil
 }
 
 // WrappedExport is a wrapped plaintext ready to return to the caller.
 type WrappedExport struct {
-	// Blob is the whole .byok file, Base64 encoded (standard alphabet).
-	Blob string
+	// Format is the request's output format.
+	Format string
+	// Value is Base64 encoded (standard alphabet): the whole .byok file for FormatBYOK, the raw ciphertext
+	// bytes for FormatCiphertext.
+	Value string
 	// KEKFingerprint is the SHA-256 of the KEK public key's DER, for the caller to compare with the receiver.
 	KEKFingerprint string
+}
+
+// ResponseData adds the wrapped value, under byok_blob or wrapped_key, and kek_public_key_sha256 to fields,
+// the path's own response fields, and returns it.
+func (w *WrappedExport) ResponseData(fields map[string]interface{}) map[string]interface{} {
+	if w.Format == FormatCiphertext {
+		fields["wrapped_key"] = w.Value
+	} else {
+		fields["byok_blob"] = w.Value
+	}
+	fields["kek_public_key_sha256"] = w.KEKFingerprint
+	return fields
 }
 
 // Wrap wraps plaintext for the request's KEK. keyType is empty for PKCS#8 and names the format otherwise.
@@ -99,15 +136,24 @@ func (r *ExportRequest) Wrap(plaintext []byte, keyType string) (*WrappedExport, 
 		return nil, err
 	}
 	blob.KeyType = keyType
-	encoded, err := blob.Encode()
-	if err != nil {
-		return nil, err
+	var value string
+	if r.Format == FormatCiphertext {
+		ct, err := blob.CiphertextBytes()
+		if err != nil {
+			return nil, err
+		}
+		value = base64.StdEncoding.EncodeToString(ct)
+	} else {
+		value, err = blob.Encode()
+		if err != nil {
+			return nil, err
+		}
 	}
 	fingerprint, err := byokcrypto.PublicKeyFingerprint(r.KEK)
 	if err != nil {
 		return nil, err
 	}
-	return &WrappedExport{Blob: encoded, KEKFingerprint: fingerprint}, nil
+	return &WrappedExport{Format: r.Format, Value: value, KEKFingerprint: fingerprint}, nil
 }
 
 // WrapPrivateKey encodes priv as secp256k1 PKCS#8 and wraps it for the request's KEK. The PKCS#8 bytes are

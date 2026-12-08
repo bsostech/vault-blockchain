@@ -108,14 +108,12 @@ func handleDerivedAccountExportBYOK(
 		return nil, fmt.Errorf("wrap private key for wallet %s index %d: %w", walletID, index, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"wallet_id":             walletID,
-			"account_index":         indexStr,
-			"address":               derived.Address,
-			"derivation_path":       derived.DerivationPath,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"wallet_id":       walletID,
+			"account_index":   indexStr,
+			"address":         derived.Address,
+			"derivation_path": derived.DerivationPath,
+		}),
 	}, nil
 }
 

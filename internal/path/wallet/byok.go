@@ -92,11 +92,9 @@ func handleWalletExportBYOK(
 		return nil, fmt.Errorf("wrap seed for wallet %s: %w", walletID, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"wallet_id":             walletID,
-			"key_type":              byokcrypto.KeyTypeBIP39Seed,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"wallet_id": walletID,
+			"key_type":  byokcrypto.KeyTypeBIP39Seed,
+		}),
 	}, nil
 }

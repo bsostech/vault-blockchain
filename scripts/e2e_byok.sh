@@ -67,8 +67,13 @@ kek_bytes() { echo $(($(openssl pkey -pubin -in "$1" -noout -text | sed -n 's/.*
 # unwrap BYOK_FILE KEK_PEM OUT -> unwraps the blob the way an HSM would: RSA-OAEP (SHA-1) gives the AES key,
 # AES-KWP gives the plaintext. Sets AES_LEN to the AES key length in bytes.
 unwrap() {
-	local k
 	jq -r .ciphertext "$1" | b64url_decode >"$WORK/unwrap.ct"
+	unwrap_ct "$WORK/unwrap.ct" "$2" "$3"
+}
+# unwrap_ct CT_FILE KEK_PEM OUT -> unwrap for the bare ciphertext bytes (format=ciphertext). Sets AES_LEN.
+unwrap_ct() {
+	local k
+	[ "$1" = "$WORK/unwrap.ct" ] || cp "$1" "$WORK/unwrap.ct"
 	k="$(kek_bytes "$2.pub")"
 	head -c "$k" "$WORK/unwrap.ct" | openssl pkeyutl -decrypt -inkey "$2" \
 		-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha1 -pkeyopt rsa_mgf1_md:sha1 -out "$WORK/unwrap.aes"
@@ -159,6 +164,7 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$WORK/hsm.pem
 openssl pkey -in "$WORK/hsm.pem" -pubout -out "$WORK/hsm.pem.pub"
 HSM_KID="hsm-kek-$RUN"
 HSM_REQ="$(jq -n --arg kid "$HSM_KID" --rawfile pem "$WORK/hsm.pem.pub" '{kid:$kid,kek_public_key_pem:$pem}')"
+HSM_REQ_CT="$(printf '%s' "$HSM_REQ" | jq -c '. + {format:"ciphertext"}')"
 HSM_FP="$(openssl pkey -pubin -in "$WORK/hsm.pem.pub" -outform DER 2>/dev/null | openssl dgst -sha256 -hex | awk '{print $NF}')"
 ok "3072-bit KEK $HSM_KID"
 
@@ -184,6 +190,18 @@ expect_eq "the AES key unwraps and is 256 bits" "$AES_LEN" 32
 expect_eq "the unwrapped PKCS#8 equals OpenSSL pkcs8 -topk8 of the key" "$(xxd -p -c 200 "$WORK/acct.der")" "$(xxd -p -c 200 "$WORK/a.der")"
 root GET "$MOUNT/accounts/acct-$RUN/address"
 expect_eq "export leaves the account unchanged" "$(printf '%s' "$BODY" | jq -r .data.address)" "$ADDR_A"
+
+api POST "$MOUNT/byok/export/account/acct-$RUN" "$OPS_TOKEN" "$HSM_REQ_CT"
+expect_status "operator exports an account with format=ciphertext" 200
+expect_eq "format=ciphertext returns no byok_blob" "$(printf '%s' "$BODY" | jq -r '.data.byok_blob // "absent"')" absent
+expect_eq "format=ciphertext keeps the address" "$(printf '%s' "$BODY" | jq -r .data.address)" "$ADDR_A"
+expect_eq "format=ciphertext keeps the fingerprint" "$(printf '%s' "$BODY" | jq -r .data.kek_public_key_sha256)" "$HSM_FP"
+printf '%s' "$BODY" | jq -r .data.wrapped_key | openssl base64 -d -A >"$WORK/acct.ct"
+expect_eq "wrapped_key is the KEK modulus length plus 144 bytes" "$(wc -c <"$WORK/acct.ct" | tr -d ' ')" $(($(kek_bytes "$WORK/hsm.pem.pub") + 144))
+unwrap_ct "$WORK/acct.ct" "$WORK/hsm.pem" "$WORK/acct-ct.der"
+expect_eq "the unwrapped wrapped_key equals OpenSSL pkcs8 -topk8 of the key" "$(xxd -p -c 200 "$WORK/acct-ct.der")" "$(xxd -p -c 200 "$WORK/a.der")"
+api POST "$MOUNT/byok/export/account/acct-$RUN" "$OPS_TOKEN" "$(printf '%s' "$HSM_REQ" | jq -c '. + {format:"raw"}')"
+expect_status "export with an unknown format is 400" 400
 
 api POST "$MOUNT/byok/export/account/acct-$RUN" "$OPS_TOKEN" '{"kid":"x","kek_public_key_pem":"not pem"}'
 expect_status "export with a bad public key is 400" 400
@@ -229,6 +247,13 @@ expect_eq "the unwrapped seed is 64 bytes" "$(wc -c <"$WORK/wallet.seed" | tr -d
 expect_eq "the seed equals PBKDF2-HMAC-SHA512 of the mnemonic" "$(xxd -p -c 200 "$WORK/wallet.seed")" "$(bip39_seed "$MNEMONIC" | xxd -p -c 200)"
 expect_eq "BIP-32 from the seed gives the address of account 0" "0x$(eth_address_at "$WORK/wallet.seed" 0)" "$WADDR0"
 expect_eq "BIP-32 from the seed gives the address of account 1" "0x$(eth_address_at "$WORK/wallet.seed" 1)" "$WADDR1"
+
+api POST "$MOUNT/byok/export/wallet/$WALLET" "$OPS_TOKEN" "$HSM_REQ_CT"
+expect_status "operator exports a wallet with format=ciphertext" 200
+expect_eq "format=ciphertext keeps key_type bip39-seed" "$(printf '%s' "$BODY" | jq -r .data.key_type)" bip39-seed
+printf '%s' "$BODY" | jq -r .data.wrapped_key | openssl base64 -d -A >"$WORK/wallet.ct"
+unwrap_ct "$WORK/wallet.ct" "$WORK/hsm.pem" "$WORK/wallet-ct.seed"
+expect_eq "the unwrapped wrapped_key equals the wallet seed" "$(xxd -p -c 200 "$WORK/wallet-ct.seed")" "$(xxd -p -c 200 "$WORK/wallet.seed")"
 
 api POST "$MOUNT/byok/export/wallet/$WALLET" "$OPS_TOKEN" '{"kid":"x","kek_public_key_pem":"not pem"}'
 expect_status "wallet export with a bad public key is 400" 400

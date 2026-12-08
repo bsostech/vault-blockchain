@@ -160,9 +160,9 @@ func WrapKey(kek *rsa.PublicKey, kid string, plaintext []byte, generator string)
 // blob using kek. The returned bytes must be zeroed by the caller. Wrong key, wrong OAEP parameters, and
 // tampered data all return ErrUnwrapFailed.
 func UnwrapKey(kek *rsa.PrivateKey, blob *Blob) ([]byte, error) {
-	ct, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(blob.Ciphertext, "="))
+	ct, err := blob.CiphertextBytes()
 	if err != nil {
-		return nil, fmt.Errorf("%w: ciphertext is not base64url", ErrInvalidBlob)
+		return nil, err
 	}
 	k := kek.Size()
 	// RSA part is exactly one modulus; the AES-KWP part is at least 16 bytes and a multiple of 8.
@@ -183,6 +183,15 @@ func UnwrapKey(kek *rsa.PrivateKey, blob *Blob) ([]byte, error) {
 		return nil, ErrUnwrapFailed
 	}
 	return pkcs8, nil
+}
+
+// CiphertextBytes decodes the base64url ciphertext: the RSA-OAEP part followed by the AES-KWP part.
+func (b *Blob) CiphertextBytes() ([]byte, error) {
+	ct, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(b.Ciphertext, "="))
+	if err != nil {
+		return nil, fmt.Errorf("%w: ciphertext is not base64url", ErrInvalidBlob)
+	}
+	return ct, nil
 }
 
 // Encode returns the blob as .byok JSON, Base64 encoded for use as the byok_blob API value.

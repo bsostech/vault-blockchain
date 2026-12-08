@@ -71,6 +71,8 @@ Use one KEK per transfer and delete it afterwards. Both sides should compute the
    tail -c +$((k + 1)) ct.bin > kwp_part.bin
    ```
 
+   Exporting with `format=ciphertext` gives `ct.bin` directly: `jq -r .data.wrapped_key export.json | base64 -d > ct.bin`.
+
 5. Unwrap in the HSM:
 
    ```text

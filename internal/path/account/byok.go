@@ -89,10 +89,8 @@ func handleSingleKeyAccountExportBYOK(
 		return nil, fmt.Errorf("wrap private key for %s: %w", name, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"address":               acct.AddressStr,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"address": acct.AddressStr,
+		}),
 	}, nil
 }
