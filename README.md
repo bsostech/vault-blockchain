@@ -433,6 +433,13 @@ These HSMs were tested as the receiving side with KEKs of 2048, 3072, and 4096 b
 
 Other PKCS#11 HSMs follow the same steps; see [docs/integrations](docs/integrations/README.md). Wallet seed export uses the same unwrap steps; deriving accounts from the seed needs BIP-32 in the HSM, which SoftHSM2 does not have (see [HD Wallet Seed](docs/integrations/README.md#hd-wallet-seed)).
 
+### Supported Cloud KMSs
+
+| Cloud KMS | Guide |
+| --------- | ----- |
+| AWS KMS | [docs/integrations/AWS-KMS-integration.md](docs/integrations/AWS-KMS-integration.md) |
+| Azure Key Vault | [docs/integrations/Azure-Key-Vault-integration.md](docs/integrations/Azure-Key-Vault-integration.md) |
+
 ### Transfer Format
 
 A `.byok` file is JSON:
