@@ -16,6 +16,7 @@ Cloud KMSs import the same blob through their own APIs instead of PKCS#11. They 
 | Cloud KMS | Guide |
 | --- | --- |
 | AWS KMS | [AWS-KMS-integration.md](AWS-KMS-integration.md) |
+| Google Cloud KMS | [GCP-Cloud-KMS-integration.md](GCP-Cloud-KMS-integration.md) |
 | Azure Key Vault | [Azure-Key-Vault-integration.md](Azure-Key-Vault-integration.md) |
 
 ## How It Works

@@ -438,6 +438,7 @@ Other PKCS#11 HSMs follow the same steps; see [docs/integrations](docs/integrati
 | Cloud KMS | Guide |
 | --------- | ----- |
 | AWS KMS | [docs/integrations/AWS-KMS-integration.md](docs/integrations/AWS-KMS-integration.md) |
+| Google Cloud KMS | [docs/integrations/GCP-Cloud-KMS-integration.md](docs/integrations/GCP-Cloud-KMS-integration.md) |
 | Azure Key Vault | [docs/integrations/Azure-Key-Vault-integration.md](docs/integrations/Azure-Key-Vault-integration.md) |
 
 ### Transfer Format
