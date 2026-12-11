@@ -28,6 +28,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -301,5 +302,98 @@ func TestExportPathOutsideAccounts(t *testing.T) {
 	}
 	if got := pathSingleKeyExportBYOK().Pattern; !strings.HasPrefix(got, "byok/export/account/") {
 		t.Fatalf("export pattern=%q, want prefix byok/export/account/", got)
+	}
+}
+
+// TestExportBYOKCiphertextFormat verifies format=ciphertext returns the bare wrapped key, standard Base64, which
+// unwraps to the account key exactly like the ciphertext of a .byok blob.
+func TestExportBYOKCiphertextFormat(t *testing.T) {
+	t.Parallel()
+	e := newBYOKEnv(t)
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.importKey("alice", key)
+	kek := e.createKEK("k1")
+
+	resp := e.do(logical.UpdateOperation, "byok/export/account/alice", map[string]interface{}{
+		"kid":                kek["kid"],
+		"kek_public_key_pem": kek["public_key_pem"],
+		"format":             byok.FormatCiphertext,
+	})
+	if resp == nil || resp.IsError() {
+		t.Fatalf("export failed: %#v", resp)
+	}
+	if _, ok := resp.Data["byok_blob"]; ok {
+		t.Fatalf("format=ciphertext also returned byok_blob: %#v", resp.Data)
+	}
+	if resp.Data["address"] != crypto.PubkeyToAddress(key.PublicKey).Hex() ||
+		resp.Data["kek_public_key_sha256"] != kek["public_key_sha256"] {
+		t.Fatalf("data=%#v", resp.Data)
+	}
+	ct, err := base64.StdEncoding.DecodeString(resp.Data["wrapped_key"].(string))
+	if err != nil {
+		t.Fatalf("wrapped_key is not standard Base64: %v", err)
+	}
+	// 256 bytes of RSA-OAEP for a 2048-bit KEK, then AES-KWP of the PKCS#8 key.
+	if len(ct) <= 256 || (len(ct)-256)%8 != 0 {
+		t.Fatalf("wrapped_key is %d bytes", len(ct))
+	}
+	if bytes.Contains(ct, crypto.FromECDSA(key)) {
+		t.Fatal("wrapped_key contains the key in the clear")
+	}
+	der, err := byokcrypto.UnwrapKey(e.keks["k1"], &byokcrypto.Blob{Ciphertext: base64.RawURLEncoding.EncodeToString(ct)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := byokcrypto.ParseSecp256k1PKCS8(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.D.Cmp(key.D) != 0 {
+		t.Fatal("exported key differs from the account key")
+	}
+}
+
+// TestExportBYOKFormat verifies format=byok is the default, also for an empty or null format, and that other
+// values are refused.
+func TestExportBYOKFormat(t *testing.T) {
+	t.Parallel()
+	e := newBYOKEnv(t)
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.importKey("alice", key)
+	kek := e.createKEK("k1")
+	send := func(format interface{}) *logical.Response {
+		return e.do(logical.UpdateOperation, "byok/export/account/alice", map[string]interface{}{
+			"kid":                kek["kid"],
+			"kek_public_key_pem": kek["public_key_pem"],
+			"format":             format,
+		})
+	}
+
+	for _, format := range []interface{}{byok.FormatBYOK, "", nil} {
+		t.Run(fmt.Sprintf("format %#v", format), func(t *testing.T) {
+			resp := send(format)
+			if resp == nil || resp.IsError() {
+				t.Fatalf("export failed: %#v", resp)
+			}
+			if _, ok := resp.Data["wrapped_key"]; ok {
+				t.Fatalf("format %#v returned wrapped_key: %#v", format, resp.Data)
+			}
+			if _, err := byokcrypto.ParseBlob(resp.Data["byok_blob"].(string)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	for _, format := range []string{"raw", "BYOK", "der"} {
+		t.Run("format "+format, func(t *testing.T) {
+			if resp := send(format); resp == nil || !resp.IsError() {
+				t.Fatalf("format %q: got %#v", format, resp)
+			}
+		})
 	}
 }

@@ -433,6 +433,14 @@ These HSMs were tested as the receiving side with KEKs of 2048, 3072, and 4096 b
 
 Other PKCS#11 HSMs follow the same steps; see [docs/integrations](docs/integrations/README.md). Wallet seed export uses the same unwrap steps; deriving accounts from the seed needs BIP-32 in the HSM, which SoftHSM2 does not have (see [HD Wallet Seed](docs/integrations/README.md#hd-wallet-seed)).
 
+### Supported Cloud KMSs
+
+| Cloud KMS | Guide |
+| --------- | ----- |
+| AWS KMS | [docs/integrations/AWS-KMS-integration.md](docs/integrations/AWS-KMS-integration.md) |
+| Google Cloud KMS | [docs/integrations/GCP-Cloud-KMS-integration.md](docs/integrations/GCP-Cloud-KMS-integration.md) |
+| Azure Key Vault | [docs/integrations/Azure-Key-Vault-integration.md](docs/integrations/Azure-Key-Vault-integration.md) |
+
 ### Transfer Format
 
 A `.byok` file is JSON:
@@ -453,7 +461,18 @@ A `.byok` file is JSON:
 * AES-KWP is AES Key Wrap with Padding (RFC 5649). vault-blockchain always uses a 256-bit AES key.
 * The wrapped private key is a PKCS#8 `PrivateKeyInfo` (DER) holding an RFC 5915 `ECPrivateKey` on secp256k1 (OID `1.3.132.0.10`).
 * `key_type` is optional and not part of the Azure format. It is absent for a private key, including one derived from a wallet. `byok/export/wallet/:wallet_id` sets it to `bip39-seed`; the wrapped value is then the raw 64-byte BIP-39 seed instead of PKCS#8 (see [Wallet Export](#wallet-export)).
-* The export response returns the whole `.byok` file Base64 encoded (standard alphabet) as `byok_blob`.
+* The export response returns the whole `.byok` file Base64 encoded (standard alphabet) as `byok_blob`, except with `format=ciphertext` (see [Output Formats](#output-formats)).
+
+### Output Formats
+
+Every export call takes an optional `format`:
+
+| `format` | Response field | Value | For |
+| -------- | -------------- | ----- | --- |
+| `byok` (default) | `byok_blob` | The whole `.byok` file, Base64 encoded (standard alphabet) | Azure Key Vault, which imports the `.byok` file as it is |
+| `ciphertext` | `wrapped_key` | The bytes of the `.byok` `ciphertext` (`RSA-OAEP part \|\| AES-KWP part`), Base64 encoded (standard alphabet), without the JSON envelope | AWS KMS and Google Cloud KMS, which take these bytes as the encrypted key material, and PKCS#11 unwrap |
+
+Both formats wrap the key the same way; `ciphertext` only leaves out the envelope. `kid` is still required with `ciphertext`, although it is not in the output. The other response fields, including `kek_public_key_sha256`, are the same in both formats. A wallet seed export keeps `key_type` in the response, since there is no envelope to carry it. An empty or `null` `format` means `byok`; any other value is refused with a 400.
 
 ### Export
 
@@ -462,10 +481,11 @@ A `.byok` file is JSON:
 ##### `POST blockchain/byok/export/account/:name`
 
 * `name` `(string: <required>)` - Name of the account to export, in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
-**Response:** `{ "byok_blob": "<base64>", "address": "0x...", "kek_public_key_sha256": "<hex>" }`
+**Response:** `{ "byok_blob": "<base64>", "address": "0x...", "kek_public_key_sha256": "<hex>" }`. With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 Export copies the key: the account is unchanged. Compare `kek_public_key_sha256` with the fingerprint shown by the receiving side to confirm the public key was not replaced before it reached you.
 
@@ -481,8 +501,9 @@ Export returns the account's private key wrapped for whatever public key the cal
 ##### `POST blockchain/byok/export/wallet/:wallet_id`
 
 * `wallet_id` `(string: <required>)` - Wallet to export, in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
 **Response:**
 
@@ -494,6 +515,8 @@ Export returns the account's private key wrapped for whatever public key the cal
   "kek_public_key_sha256": "<hex>"
 }
 ```
+
+With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 What is exported is the wallet's BIP-39 **seed**, not its mnemonic. The seed is `PBKDF2-HMAC-SHA512(password = mnemonic, salt = "mnemonic", 2048 iterations, 64 bytes)`, the BIP-39 seed with an empty passphrase, which is what vault-blockchain derives its accounts from. The mnemonic itself never leaves vault-blockchain, and the seed cannot be turned back into it. The blob is the same `.byok` envelope as an account export; the plaintext is the raw 64-byte seed instead of PKCS#8, and the blob carries `"key_type": "bip39-seed"`.
 
@@ -514,8 +537,9 @@ The seed gives every account of the wallet, those already created and any create
 
 * `wallet_id` `(string: <required>)` - Wallet the account belongs to, in the path.
 * `index` `(string: <required>)` - BIP-44 address index of an existing derived account (0 to 2147483647, no leading zeros), in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
 **Response:**
 
@@ -529,6 +553,8 @@ The seed gives every account of the wallet, those already created and any create
   "kek_public_key_sha256": "<hex>"
 }
 ```
+
+With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 vault-blockchain derives the private key at `m/44'/60'/0'/0/<index>`, checks that it gives the account's stored address, and wraps it exactly like an account export: PKCS#8, no `key_type`. The receiving side imports it the same way as a single-key account and does not need BIP-32, so this is the way to move a wallet account into a cloud KMS. What it receives is one plain secp256k1 key, not a wallet: each further account needs its own export.
 
