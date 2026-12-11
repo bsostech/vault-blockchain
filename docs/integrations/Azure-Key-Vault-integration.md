@@ -58,12 +58,12 @@ The key vault must be a Premium vault (or a Managed HSM): BYOK keys are HSM-prot
    ```bash
    az keyvault key download --vault-name "$KV" -n alice -e PEM -f kv_pub.pem
    openssl pkey -pubin -in kv_pub.pem -outform DER | tail -c 64 | xxd -p -c 200   # equals public_key from GET accounts/alice/address
-   openssl pkey -pubin -in kv_pub.pem -outform DER | tail -c 64 | openssl dgst -keccak-256 -binary | tail -c 20 | xxd -p
+   openssl pkey -pubin -in kv_pub.pem -outform DER | tail -c 64 | openssl dgst -keccak-256 -binary | tail -c 20 | xxd -p   # the account's address, without 0x
    ```
 
-   For an HD wallet account, compare the address with `address` in the export response. Use the PEM or the JWK from the REST API: the JWK printed by `az keyvault key show` has `x` and `y` in standard base64, not base64url.
+   `GET accounts/alice/address` returns the address with a `0x` prefix in EIP-55 mixed case; compare it without the prefix and without regard to case. For an HD wallet account, compare it the same way with `address` in the export response. Use the PEM or the JWK from the REST API: the JWK printed by `az keyvault key show` has `x` and `y` in standard base64, not base64url.
 
-5. Sign a 32-byte digest in Azure Key Vault and verify it with the account's public key:
+5. Sign a 32-byte digest in Azure Key Vault and verify it with the public key checked in step 4:
 
    ```bash
    printf 'byok test' | openssl dgst -keccak-256 -binary > digest.bin

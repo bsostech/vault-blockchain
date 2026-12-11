@@ -27,9 +27,9 @@ The AWS identity that does the import needs these KMS actions:
 1. Create a KMS key without key material:
 
    ```bash
-   aws kms create-key --key-spec ECC_SECG_P256K1 --key-usage SIGN_VERIFY --origin EXTERNAL \
-     --description "alice from vault-blockchain"
-   KEY_ID=<KeyMetadata.KeyId from the output>
+   read -r KEY_ID KEY_ARN < <(aws kms create-key --key-spec ECC_SECG_P256K1 --key-usage SIGN_VERIFY \
+     --origin EXTERNAL --description "alice from vault-blockchain" \
+     --query 'KeyMetadata.[KeyId,Arn]' --output text)
    ```
 
    The key is in the `PendingImport` state until step 4. `GetParametersForImport`, `ImportKeyMaterial`, and `DeleteImportedKeyMaterial` need the key ID or key ARN; they reject aliases (`InvalidArnException`).
@@ -73,12 +73,12 @@ The AWS identity that does the import needs these KMS actions:
    ```bash
    aws kms get-public-key --key-id "$KEY_ID" --query PublicKey --output text | openssl base64 -d -A > kms_pub.der
    tail -c 64 kms_pub.der | xxd -p -c 200          # equals public_key from GET accounts/alice/address
-   tail -c 64 kms_pub.der | openssl dgst -keccak-256 -binary | tail -c 20 | xxd -p   # the account's address
+   tail -c 64 kms_pub.der | openssl dgst -keccak-256 -binary | tail -c 20 | xxd -p   # the account's address, without 0x
    ```
 
-   For an HD wallet account, compare the address with `address` in the export response.
+   `GET accounts/alice/address` returns the address with a `0x` prefix in EIP-55 mixed case; compare it without the prefix and without regard to case. For an HD wallet account, compare it the same way with `address` in the export response.
 
-6. Sign a 32-byte digest in AWS KMS and verify it with the account's public key:
+6. Sign a 32-byte digest in AWS KMS and verify it with the public key checked in step 5:
 
    ```bash
    printf 'byok test' | openssl dgst -keccak-256 -binary > digest.bin
