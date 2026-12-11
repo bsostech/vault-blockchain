@@ -28,6 +28,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -355,7 +356,8 @@ func TestExportBYOKCiphertextFormat(t *testing.T) {
 	}
 }
 
-// TestExportBYOKFormat verifies format=byok is the default and that other values are refused.
+// TestExportBYOKFormat verifies format=byok is the default, also for an empty or null format, and that other
+// values are refused.
 func TestExportBYOKFormat(t *testing.T) {
 	t.Parallel()
 	e := newBYOKEnv(t)
@@ -365,7 +367,7 @@ func TestExportBYOKFormat(t *testing.T) {
 	}
 	e.importKey("alice", key)
 	kek := e.createKEK("k1")
-	send := func(format string) *logical.Response {
+	send := func(format interface{}) *logical.Response {
 		return e.do(logical.UpdateOperation, "byok/export/account/alice", map[string]interface{}{
 			"kid":                kek["kid"],
 			"kek_public_key_pem": kek["public_key_pem"],
@@ -373,17 +375,21 @@ func TestExportBYOKFormat(t *testing.T) {
 		})
 	}
 
-	resp := send(byok.FormatBYOK)
-	if resp == nil || resp.IsError() {
-		t.Fatalf("export failed: %#v", resp)
+	for _, format := range []interface{}{byok.FormatBYOK, "", nil} {
+		t.Run(fmt.Sprintf("format %#v", format), func(t *testing.T) {
+			resp := send(format)
+			if resp == nil || resp.IsError() {
+				t.Fatalf("export failed: %#v", resp)
+			}
+			if _, ok := resp.Data["wrapped_key"]; ok {
+				t.Fatalf("format %#v returned wrapped_key: %#v", format, resp.Data)
+			}
+			if _, err := byokcrypto.ParseBlob(resp.Data["byok_blob"].(string)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	if _, ok := resp.Data["wrapped_key"]; ok {
-		t.Fatalf("format=byok returned wrapped_key: %#v", resp.Data)
-	}
-	if _, err := byokcrypto.ParseBlob(resp.Data["byok_blob"].(string)); err != nil {
-		t.Fatal(err)
-	}
-	for _, format := range []string{"raw", "BYOK", "der", ""} {
+	for _, format := range []string{"raw", "BYOK", "der"} {
 		t.Run("format "+format, func(t *testing.T) {
 			if resp := send(format); resp == nil || !resp.IsError() {
 				t.Fatalf("format %q: got %#v", format, resp)

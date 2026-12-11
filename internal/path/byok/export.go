@@ -56,9 +56,10 @@ type ExportRequest struct {
 func ExportFields(pathFields map[string]*framework.FieldSchema) map[string]*framework.FieldSchema {
 	fields := map[string]*framework.FieldSchema{
 		"kid": {
-			Type:        framework.TypeString,
-			Required:    true,
-			Description: "Identifier of the receiving KEK, written to the blob header.",
+			Type:     framework.TypeString,
+			Required: true,
+			Description: "Identifier of the receiving KEK, written to the blob header. Required with " +
+				"format=ciphertext too, although the output then has no header to carry it.",
 		},
 		"kek_public_key_pem": {
 			Type:        framework.TypeString,
@@ -69,7 +70,8 @@ func ExportFields(pathFields map[string]*framework.FieldSchema) map[string]*fram
 			Type:    framework.TypeString,
 			Default: FormatBYOK,
 			Description: "Output format: byok (default) returns the whole .byok file as byok_blob; ciphertext " +
-				"returns only the wrapped key as wrapped_key, for receivers that take it without the envelope.",
+				"returns only the wrapped key as wrapped_key, for receivers that take it without the envelope. " +
+				"Empty or null means byok.",
 		},
 	}
 	for name, schema := range pathFields {
@@ -83,6 +85,10 @@ func ExportFields(pathFields map[string]*framework.FieldSchema) map[string]*fram
 func ParseExportRequest(data *framework.FieldData) (*ExportRequest, *logical.Response) {
 	wrapper := model.NewFieldDataWrapper(data)
 	format := wrapper.GetString("format", FormatBYOK)
+	if format == "" {
+		// JSON null reaches here as an empty string, not as a missing field, so the schema default does not apply.
+		format = FormatBYOK
+	}
 	if format != FormatBYOK && format != FormatCiphertext {
 		return nil, logical.ErrorResponse("format must be %s or %s", FormatBYOK, FormatCiphertext)
 	}
