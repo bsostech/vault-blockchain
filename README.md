@@ -230,6 +230,22 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
 
+### Wallet Sign Hash
+
+| Method | Path |
+| ------ | ---- |
+| `POST` | `blockchain/wallets/:wallet_id/accounts/:index/sign-hash` |
+
+Signs a 32-byte hash the caller has already computed. See [Sign Hash](#sign-hash) for the format and the policy warning.
+
+#### Parameters
+
+* `wallet_id` `(string: <required>)` - Wallet identifier in the path.
+* `index` `(string: <required>)` - BIP-44 address index in the path.
+* `hash` `(string: <required>)` - 0x-prefixed hex of the 32-byte hash to sign (`0x` plus 64 hex characters).
+
+**Response:** `{ "signature": "0x...", "address": "0x..." }`
+
 ### Wallet Sign EIP-712
 
 | Method | Path |
@@ -368,6 +384,43 @@ No parameters.
 * `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign.
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
+
+### Sign Hash
+
+| Method | Path |
+| ------ | ---- |
+| `POST` | `blockchain/accounts/:name/sign-hash` |
+
+Signs a 32-byte hash the caller has already computed, for callers that do not send the content to Vault (the same way a Key Manager or HSM is called). Vault sees only the hash and cannot recover the content from it.
+
+The hash is signed as is: Vault does not apply Keccak-256 and does not add the EIP-191 (`personal_sign`) prefix. The caller computes the digest, for example `keccak256("\x19Ethereum Signed Message:\n" + len + message)` for `personal_sign`, the EIP-712 digest, or a transaction signing hash. The signature uses the same format as `sign` and `sign-eip712`: 65 bytes `r || s || v` with `v` = `0` or `1` (add 27 for `ecrecover` in Solidity or `personal_sign` style checks; for EIP-155 legacy transactions use `chain_id * 2 + 35 + v`).
+
+Every key this plugin signs with lives in Vault storage: generated or imported single-key accounts and HD-derived accounts. `sign-hash` works the same for all of them. vault-blockchain does not sign through an external HSM or KMS; BYOK only exports a wrapped copy and the key stays in Vault, so `sign-hash` keeps working for exported keys. The copy in the HSM or KMS is signed through that HSM or KMS, not through this plugin.
+
+#### Parameters
+
+* `name` `(string: <required>)` - Logical account name in the path.
+* `hash` `(string: <required>)` - 0x-prefixed hex of the 32-byte hash to sign (`0x` plus 64 hex characters), the same encoding `sign` takes for `data`. A missing `0x` prefix, odd length, non-hex character, or any length other than 32 bytes is rejected with `400` (for example `decode hash hex: hex string without 0x prefix`).
+
+**Response:** `{ "signature": "0x...", "address": "0x..." }`
+
+#### Policy
+
+`sign-hash` signs any 32 bytes, including transaction hashes and EIP-712 digests. A token that can call it can sign anything the account can sign, and Vault cannot check what the hash stands for. The other sign paths at least see the content, so a policy or audit log can tell what was signed; with `sign-hash`, the audit log shows only the hash (HMAC'd by default).
+
+`sign-hash` is a separate path, so a policy can grant or deny it on its own. The policy in `configs/blockchain_user.hcl` grants every path under the user's own wallets and accounts, `sign-hash` included. To withhold it, add these `deny` rules, either to that policy (they are in it, commented out) or to another policy attached to the same token:
+
+```hcl
+path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign-hash" {
+    capabilities = [ "deny" ]
+}
+
+path "blockchain/accounts/{{identity.entity.name}}/sign-hash" {
+    capabilities = [ "deny" ]
+}
+```
+
+Keep the templated name. Vault merges every policy attached to a token and uses the most specific matching rule, and a rule whose first wildcard comes earlier is less specific. `blockchain/accounts/+/sign-hash` loses to `blockchain/accounts/{{identity.entity.name}}/*`, so a `deny` written with `+` in place of the name does not take effect.
 
 ### Sign EIP-712
 

@@ -29,6 +29,7 @@ func Paths() []*framework.Path {
 		pathSingleKeyAccountImport(),
 		pathSingleKeyExportBYOK(),
 		pathSingleKeySign(),
+		pathSingleKeySignHash(),
 		pathSingleKeySignTxLegacy(),
 		pathSingleKeySignTxEIP1559(),
 		pathSingleKeySignEIP712(),
@@ -140,6 +141,61 @@ func handleSingleKeySign(ctx context.Context, req *logical.Request, data *framew
 		return nil, fmt.Errorf("decode data hex: %w", err)
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
+	if err != nil {
+		return nil, fmt.Errorf("sign hash: %w", err)
+	}
+	return &logical.Response{
+		Data: map[string]interface{}{
+			"signature": hexutil.Encode(signature),
+			"address":   acct.AddressStr,
+		},
+	}, nil
+}
+
+// pathSingleKeySignHash registers ECDSA signing of a caller-computed 32-byte hash on accounts/:name/sign-hash.
+func pathSingleKeySignHash() *framework.Path {
+	return &framework.Path{
+		Pattern:      "accounts/" + framework.GenericNameRegex("name") + "/sign-hash",
+		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a single-key account.",
+		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
+			"Grant this path only to callers that need it; it can be denied on its own in a policy.",
+		Fields: map[string]*framework.FieldSchema{
+			"name": {Type: framework.TypeString},
+			"hash": {
+				Type:        framework.TypeString,
+				Description: "The 32-byte hash to sign, as 0x-prefixed hex (0x plus 64 hex characters).",
+			},
+		},
+		ExistenceCheck: ExistenceSingleKeyAccount(),
+		Callbacks: map[logical.Operation]framework.OperationFunc{
+			logical.CreateOperation: handleSingleKeySignHash,
+			logical.UpdateOperation: handleSingleKeySignHash,
+		},
+	}
+}
+
+// handleSingleKeySignHash signs a 32-byte hash for the named single-key account without hashing it again.
+func handleSingleKeySignHash(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	wrapper := model.NewFieldDataWrapper(data)
+	hash, err := ethutil.ParseHash32(wrapper.GetString("hash", ""))
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	name, err := wrapper.MustGetString("name")
+	if err != nil {
+		return nil, err
+	}
+	acct, err := ReadSingleKeyAccount(ctx, req.Storage, name)
+	if err != nil {
+		return RespondLoadSingleKeyAccountError(err)
+	}
+	pk, err := acct.GetPrivateKeyECDSA()
+	if err != nil {
+		return nil, fmt.Errorf("single-key sign-hash: %w", err)
+	}
+	defer utils.ZeroKey(pk)
+
+	signature, err := ethutil.SignHash(hash, pk)
 	if err != nil {
 		return nil, fmt.Errorf("sign hash: %w", err)
 	}

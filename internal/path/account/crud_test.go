@@ -86,6 +86,7 @@ func fieldData(raw map[string]interface{}) *framework.FieldData {
 		"maxPriorityFeePerGas",
 		"access_list",
 		"payload",
+		"hash",
 	}
 
 	schema := make(map[string]*framework.FieldSchema, len(raw)+len(baseKeys))

@@ -63,6 +63,7 @@ func walletFieldData(raw map[string]interface{}) *framework.FieldData {
 		"maxPriorityFeePerGas",
 		"access_list",
 		"payload",
+		"hash",
 		"mnemonic",
 	}
 

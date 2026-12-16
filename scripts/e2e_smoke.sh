@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end checks against a live Vault with blockchain/ mounted.
 # Covers: wallet import, auto-derive first account, batch derive (accounts/batch), read derived,
-# list wallets/accounts, range-read derived accounts (GET accounts?start=N&end=M), sign, sign-tx/legacy + sign-tx/eip1559, sign-eip712, ECIES encrypt/decrypt
+# list wallets/accounts, range-read derived accounts (GET accounts?start=N&end=M), sign, sign-hash, sign-tx/legacy + sign-tx/eip1559, sign-eip712, ECIES encrypt/decrypt
 # roundtrip.
 # Uses a fixed BIP-39 test vector so the derived address is deterministic.
 #
@@ -50,6 +50,8 @@ MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abando
 EXPECT_ADDR="0x9858EfFD232B4033E47d90003D41EC34EcaEda94"
 # Hex for ASCII "hello" — sign / ECIES roundtrip.
 PLAINTEXT_HEX="0x68656c6c6f"
+# keccak256("hello") — sign-hash of this must equal sign of PLAINTEXT_HEX (RFC 6979 signatures are deterministic).
+PLAINTEXT_KECCAK="0x1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8"
 
 # Minimal EIP-712 payload.
 # - payload: new API (single JSON object; matches eth_signTypedData_v4 style).
@@ -223,6 +225,42 @@ if [[ "${SIG}" != 0x* ]] || [[ "${#SIG}" -lt 10 ]]; then
 fi
 echo "  address:   ${SIGN_ADDR}"
 echo "  signature: ${SIG}"
+
+echo "== sign-hash (no keccak, no EIP-191 prefix) =="
+SIGN_HASH_JSON="$(vault_write_json "${acct_base}/sign-hash" hash="${PLAINTEXT_KECCAK}")"
+HASH_SIG="$(require_jq "${SIGN_HASH_JSON}" '.data.signature // empty' 'expected .data.signature from sign-hash')"
+HASH_ADDR="$(require_jq "${SIGN_HASH_JSON}" '.data.address // empty' 'expected .data.address from sign-hash')"
+if [[ "$(hex_lc "${HASH_ADDR}")" != "${EXPECT_LC}" ]]; then
+  echo "error: sign-hash response address mismatch" >&2
+  exit 1
+fi
+if [[ "${HASH_SIG}" != "${SIG}" ]]; then
+  echo "error: sign-hash of keccak256(data) must equal sign of data" >&2
+  echo "  sign:      ${SIG}" >&2
+  echo "  sign-hash: ${HASH_SIG}" >&2
+  exit 1
+fi
+echo "  signature: ${HASH_SIG} (matches sign)"
+if BAD_OUT="$(vault write -format=json "${acct_base}/sign-hash" hash="${PLAINTEXT_HEX}" 2>&1)"; then
+  echo "error: sign-hash accepted a 5-byte hash" >&2
+  exit 1
+fi
+if ! echo "${BAD_OUT}" | grep -Fq '32 bytes'; then
+  echo "error: expected sign-hash error to mention 32 bytes" >&2
+  echo "${BAD_OUT}" >&2
+  exit 1
+fi
+echo "  5-byte hash rejected as expected"
+if BAD_OUT="$(vault write -format=json "${acct_base}/sign-hash" hash="${PLAINTEXT_KECCAK#0x}" 2>&1)"; then
+  echo "error: sign-hash accepted a hash without 0x prefix" >&2
+  exit 1
+fi
+if ! echo "${BAD_OUT}" | grep -Fq 'without 0x prefix'; then
+  echo "error: expected sign-hash error to mention the missing 0x prefix" >&2
+  echo "${BAD_OUT}" >&2
+  exit 1
+fi
+echo "  hash without 0x rejected as expected"
 
 echo "== sign-tx (legacy eip155) =="
 LEG_JSON="$(vault_write_json "${acct_base}/sign-tx/legacy" \

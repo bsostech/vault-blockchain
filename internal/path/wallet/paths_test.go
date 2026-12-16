@@ -65,6 +65,7 @@ func TestPaths_registerUpdateOnWriteEndpoints(t *testing.T) {
 	wantSuffixes := []string{
 		"/accounts/(?P<index>\\d+)/sign",
 		"/accounts/(?P<index>\\d+)/sign-eip712",
+		"/accounts/(?P<index>\\d+)/sign-hash",
 		"/accounts/(?P<index>\\d+)/encrypt",
 		"/accounts/(?P<index>\\d+)/decrypt",
 		"/accounts/(?P<index>\\d+)/sign-tx/legacy",

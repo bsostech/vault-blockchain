@@ -34,6 +34,7 @@ func Paths(walletMu *sync.Map) []*framework.Path {
 		pathWalletSignTxLegacy(),
 		pathWalletSignTxEIP1559(),
 		pathWalletSign(),
+		pathWalletSignHash(),
 		pathWalletSignEIP712(),
 		pathWalletEncrypt(),
 		pathWalletDecrypt(),
@@ -566,6 +567,63 @@ func handleWalletSign(ctx context.Context, req *logical.Request, data *framework
 		return nil, fmt.Errorf("decode data hex: %w", err)
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
+	if err != nil {
+		return nil, fmt.Errorf("sign hash: %w", err)
+	}
+	return &logical.Response{
+		Data: map[string]interface{}{
+			"signature": hexutil.Encode(signature),
+			"address":   derived.Address,
+		},
+	}, nil
+}
+
+// pathWalletSignHash registers ECDSA signing of a caller-computed 32-byte hash on wallets/.../accounts/:index/sign-hash.
+func pathWalletSignHash() *framework.Path {
+	walletID := framework.GenericNameRegex("wallet_id")
+	return &framework.Path{
+		Pattern:      "wallets/" + walletID + "/accounts/(?P<index>\\d+)/sign-hash",
+		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a wallet-derived account",
+		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
+			"Grant this path only to callers that need it; it can be denied on its own in a policy.",
+		Fields: map[string]*framework.FieldSchema{
+			"wallet_id": {Type: framework.TypeString},
+			"index":     {Type: framework.TypeString},
+			"hash": {
+				Type:        framework.TypeString,
+				Description: "The 32-byte hash to sign, as 0x-prefixed hex (0x plus 64 hex characters).",
+			},
+		},
+		ExistenceCheck: ExistenceWalletDerivedAccount(),
+		Callbacks: map[logical.Operation]framework.OperationFunc{
+			logical.CreateOperation: handleWalletSignHash,
+			logical.UpdateOperation: handleWalletSignHash,
+		},
+	}
+}
+
+// handleWalletSignHash signs a 32-byte hash for a wallet-derived account without hashing it again.
+func handleWalletSignHash(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	wrapper := model.NewFieldDataWrapper(data)
+	hash, err := ethutil.ParseHash32(wrapper.GetString("hash", ""))
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	walletID, err := wrapper.MustGetString("wallet_id")
+	if err != nil {
+		return nil, err
+	}
+	indexStr, err := wrapper.MustGetString("index")
+	if err != nil {
+		return nil, err
+	}
+	pk, derived, err := LoadWalletDerivedPrivateKey(ctx, req.Storage, walletID, indexStr)
+	if err != nil {
+		return RespondLoadWalletKeyError(err)
+	}
+	defer utils.ZeroKey(pk)
+
+	signature, err := ethutil.SignHash(hash, pk)
 	if err != nil {
 		return nil, fmt.Errorf("sign hash: %w", err)
 	}
