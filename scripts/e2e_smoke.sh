@@ -399,6 +399,24 @@ fi
 echo "  address:   ${SK_SIGN_ADDR}"
 echo "  signature: ${SK_SIG}"
 
+echo "== single-key sign-hash (no keccak, no EIP-191 prefix) =="
+SK_SIGN_HASH_JSON="$(vault_write_json "${single_base}/sign-hash" hash="${PLAINTEXT_KECCAK}")"
+SK_HASH_SIG="$(require_jq "${SK_SIGN_HASH_JSON}" '.data.signature // empty' 'expected .data.signature from single-key sign-hash')"
+SK_HASH_ADDR="$(require_jq "${SK_SIGN_HASH_JSON}" '.data.address // empty' 'expected .data.address from single-key sign-hash')"
+if [[ "$(hex_lc "${SK_HASH_ADDR}")" != "$(hex_lc "${SK_ADDR}")" ]]; then
+  echo "error: single-key sign-hash response address mismatch" >&2
+  echo "  got:      ${SK_HASH_ADDR}" >&2
+  echo "  expected: ${SK_ADDR}" >&2
+  exit 1
+fi
+if [[ "${SK_HASH_SIG}" != "${SK_SIG}" ]]; then
+  echo "error: single-key sign-hash of keccak256(data) must equal single-key sign of data" >&2
+  echo "  sign:      ${SK_SIG}" >&2
+  echo "  sign-hash: ${SK_HASH_SIG}" >&2
+  exit 1
+fi
+echo "  signature: ${SK_HASH_SIG} (matches sign)"
+
 echo "== single-key sign-tx (legacy eip155) =="
 SK_LEG_JSON="$(vault_write_json "${single_base}/sign-tx/legacy" \
   chain_id=1 \

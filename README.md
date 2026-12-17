@@ -408,10 +408,20 @@ Every key this plugin signs with lives in Vault storage: generated or imported s
 
 `sign-hash` signs any 32 bytes, including transaction hashes and EIP-712 digests. A token that can call it can sign anything the account can sign, and Vault cannot check what the hash stands for. The other sign paths at least see the content, so a policy or audit log can tell what was signed; with `sign-hash`, the audit log shows only the hash (HMAC'd by default).
 
-`sign-hash` is a separate path, so a policy can grant or deny it on its own. The policy in `configs/blockchain_user.hcl` grants every path under the user's own wallets and accounts, `sign-hash` included. To withhold it, add these `deny` rules, either to that policy (they are in it, commented out) or to another policy attached to the same token:
+`sign-hash` is not the only path that can do this. `sign` signs the Keccak-256 of `data` with no prefix, and a transaction hash is the Keccak-256 of the transaction's RLP encoding and an EIP-712 digest is the Keccak-256 of `0x1901 || domainSeparator || hashStruct(message)`. A caller who passes that encoding as `data` gets the same signature `sign-hash` returns for the hash, and Vault does not check what `data` is. Denying `sign-hash` alone therefore does not stop a token from signing arbitrary transactions or digests: to withhold that, deny `sign` and `sign-hash` together.
+
+Both are separate paths, so a policy can grant or deny them on their own. The policy in `configs/blockchain_user.hcl` grants every path under the user's own wallets and accounts, `sign` and `sign-hash` included. To withhold them, add these `deny` rules, either to that policy (they are in it, commented out) or to another policy attached to the same token:
 
 ```hcl
+path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign" {
+    capabilities = [ "deny" ]
+}
+
 path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign-hash" {
+    capabilities = [ "deny" ]
+}
+
+path "blockchain/accounts/{{identity.entity.name}}/sign" {
     capabilities = [ "deny" ]
 }
 
