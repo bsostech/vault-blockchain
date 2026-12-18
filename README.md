@@ -4,7 +4,7 @@ vault-blockchain is a Vault plugin to generate and store Ethereum private keys. 
 
 It supports two modes:
 
-- **Wallet mode (HD)**: `wallets/:wallet_id/...` — BIP-39 mnemonic seed; derived Ethereum accounts at `m/44'/60'/0'/0/<index>` using a per-wallet counter. Create one account per write on `.../accounts/`, up to **10000** per write on `.../accounts/batch`, **`LIST`** on `.../accounts/` lists stored indices, and **`GET .../accounts?start=N&end=M`** returns address metadata for an inclusive **`start`..`end`** range (max **10000** indices per call).
+- **Wallet mode (HD)**: `wallets/:wallet_id/...` — BIP-39 mnemonic seed; derived Ethereum accounts at `m/44'/60'/0'/0/<index>` using a per-wallet counter. Create one account per write on `.../accounts`, up to **10000** per write on `.../accounts/batch`, **`LIST`** on `.../accounts/` lists stored indices, and **`GET .../accounts?start=N&end=M`** returns address metadata for an inclusive **`start`..`end`** range (max **10000** indices per call).
 - **Single-key account mode**: `accounts/:name/...` — one independently generated (or imported) key per logical name.
 
 ## Quick Start
@@ -114,7 +114,7 @@ New accounts are assigned the next free **address index** from a per-wallet coun
 | Method | Path |
 | ------ | ---- |
 | `LIST` | `blockchain/wallets/:wallet_id/accounts/` |
-| `POST` | `blockchain/wallets/:wallet_id/accounts/` — create **one** derived account at the next counter index (`Create` and `Update` are both wired for Vault HTTP routing). |
+| `POST` | `blockchain/wallets/:wallet_id/accounts` — create **one** derived account at the next counter index (`Create` and `Update` are both wired for Vault HTTP routing). |
 | `POST` | `blockchain/wallets/:wallet_id/accounts/batch` — create **many** accounts in one request (see below). |
 | `GET`  | `blockchain/wallets/:wallet_id/accounts` — read metadata for every index in an inclusive **`start`..`end`** range (query params; see below). |
 | `GET`  | `blockchain/wallets/:wallet_id/accounts/:index` — read stored address and derivation path for a **decimal** non-negative index (`0..2147483647`). |
@@ -145,7 +145,9 @@ vault read blockchain/wallets/alice/accounts start=2 end=5
 
 **Response:** `{ "wallet_id": "...", "accounts": [ { "account_index": "...", "address": "0x...", "derivation_path": "..." }, ... ] }` — one element per index from `start` through `end`, in order.
 
-##### `POST blockchain/wallets/:wallet_id/accounts/`
+##### `POST blockchain/wallets/:wallet_id/accounts`
+
+Vault refuses a write to a path ending in `/` (`cannot write to a path ending in '/'`), so call the HTTP API without the trailing slash. The `vault` CLI removes it on its own: `vault write -force blockchain/wallets/:wallet_id/accounts/` also works.
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 
