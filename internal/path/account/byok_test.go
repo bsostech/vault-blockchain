@@ -28,7 +28,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -367,16 +366,24 @@ func TestExportBYOKFormat(t *testing.T) {
 	}
 	e.importKey("alice", key)
 	kek := e.createKEK("k1")
+	omitted := struct{}{}
 	send := func(format interface{}) *logical.Response {
-		return e.do(logical.UpdateOperation, "byok/export/account/alice", map[string]interface{}{
+		req := map[string]interface{}{
 			"kid":                kek["kid"],
 			"kek_public_key_pem": kek["public_key_pem"],
-			"format":             format,
-		})
+		}
+		if format != omitted {
+			req["format"] = format
+		}
+		return e.do(logical.UpdateOperation, "byok/export/account/alice", req)
 	}
 
-	for _, format := range []interface{}{byok.FormatBYOK, "", nil} {
-		t.Run(fmt.Sprintf("format %#v", format), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		format interface{}
+	}{{"omitted", omitted}, {"byok", byok.FormatBYOK}, {"empty", ""}, {"null", nil}} {
+		format := tc.format
+		t.Run("format "+tc.name, func(t *testing.T) {
 			resp := send(format)
 			if resp == nil || resp.IsError() {
 				t.Fatalf("export failed: %#v", resp)
@@ -391,8 +398,12 @@ func TestExportBYOKFormat(t *testing.T) {
 	}
 	for _, format := range []string{"raw", "BYOK", "der"} {
 		t.Run("format "+format, func(t *testing.T) {
-			if resp := send(format); resp == nil || !resp.IsError() {
+			resp := send(format)
+			if resp == nil || !resp.IsError() {
 				t.Fatalf("format %q: got %#v", format, resp)
+			}
+			if got := resp.Error().Error(); !strings.Contains(got, "format must be byok or ciphertext") {
+				t.Fatalf("format %q: error %q", format, got)
 			}
 		})
 	}

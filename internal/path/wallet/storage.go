@@ -59,7 +59,7 @@ func ExistenceWalletSeed() framework.ExistenceFunc {
 }
 
 // ExistenceWalletDerivedAccountsRoot satisfies the framework rule that any path registering
-// CreateOperation must define an ExistenceCheck. The URL wallets/:id/accounts/ is not a single
+// CreateOperation must define an ExistenceCheck. The URL wallets/:id/accounts is not a single
 // storage object (accounts live under .../accounts/<index>), so the bool is always false so
 // writes keep routing to Create (stable ACL vs tying "exists" to seed presence).
 //

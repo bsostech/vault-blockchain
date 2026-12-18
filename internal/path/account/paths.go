@@ -138,7 +138,7 @@ func handleSingleKeySign(ctx context.Context, req *logical.Request, data *framew
 	}
 	dataBytes, err := hexutil.Decode(dataToSign)
 	if err != nil {
-		return nil, fmt.Errorf("decode data hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
 	if err != nil {
@@ -158,7 +158,8 @@ func pathSingleKeySignHash() *framework.Path {
 		Pattern:      "accounts/" + framework.GenericNameRegex("name") + "/sign-hash",
 		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a single-key account.",
 		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
-			"Grant this path only to callers that need it; it can be denied on its own in a policy.",
+			"Grant this path only to callers that need it. The sign path hashes data with Keccak-256 and adds no prefix, " +
+			"so it can sign transaction and EIP-712 hashes too: deny sign and sign-hash together to withhold arbitrary signing.",
 		Fields: map[string]*framework.FieldSchema{
 			"name": {Type: framework.TypeString},
 			"hash": {

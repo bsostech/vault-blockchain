@@ -157,7 +157,8 @@ func pathBatchDerivedAccounts(walletMu *sync.Map) *framework.Path {
 	}
 }
 
-// pathListDerivedAccounts registers LIST, auto-create, and range-read on wallets/:wallet_id/accounts/.
+// pathListDerivedAccounts registers LIST (wallets/:wallet_id/accounts/), auto-create, and range-read
+// (wallets/:wallet_id/accounts).
 // POST derives and stores the next account using the auto-increment counter; walletMu ensures
 // the counter read-increment-write sequence is atomic within a single Vault active node.
 // GET (ReadOperation) with query params start and end returns an inclusive range of account metadata.
@@ -564,7 +565,7 @@ func handleWalletSign(ctx context.Context, req *logical.Request, data *framework
 	}
 	dataBytes, err := hexutil.Decode(dataToSign)
 	if err != nil {
-		return nil, fmt.Errorf("decode data hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
 	if err != nil {
@@ -585,7 +586,8 @@ func pathWalletSignHash() *framework.Path {
 		Pattern:      "wallets/" + walletID + "/accounts/(?P<index>\\d+)/sign-hash",
 		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a wallet-derived account",
 		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
-			"Grant this path only to callers that need it; it can be denied on its own in a policy.",
+			"Grant this path only to callers that need it. The sign path hashes data with Keccak-256 and adds no prefix, " +
+			"so it can sign transaction and EIP-712 hashes too: deny sign and sign-hash together to withhold arbitrary signing.",
 		Fields: map[string]*framework.FieldSchema{
 			"wallet_id": {Type: framework.TypeString},
 			"index":     {Type: framework.TypeString},
