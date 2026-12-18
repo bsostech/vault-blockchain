@@ -110,4 +110,4 @@ Export copies the key: the account in vault-blockchain is unchanged.
 | `IncorrectKeyMaterialException` | The key already has (or had) different key material. Create a new KMS key. |
 | `ExpiredImportTokenException` | The token is older than 24 hours. Request new parameters and export again. |
 | `InvalidArnException: Key Aliases are not supported` | The import calls need the key ID or ARN, not an alias. |
-| `invalid_kek_public_key` | On export: the PEM is not the wrapping public key from step 2. |
+| `invalid_kek_public_key` | On export: the PEM is not an RSA public key of 2048, 3072, or 4096 bits. |

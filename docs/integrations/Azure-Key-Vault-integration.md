@@ -117,4 +117,4 @@ The signature has no recovery id, and Azure does not say whether `s` is normalis
 | `Forbidden: Operation import is not permitted on this key.` (`KeyOperationForbidden`) | The KEK was created without the `import` key operation. Create a new KEK with `--ops import`. |
 | `KeyNotFound` | The `kid` names a key that does not exist in this vault. |
 | `BadParameter: Key and signing algorithm are incompatible` | `ES256K` on an imported key. Use `ECDSA256` (see [Signatures](#signatures)). |
-| `invalid_kek_public_key` | On export: the PEM is not the KEK's public key. |
+| `invalid_kek_public_key` | On export: the PEM is not an RSA public key of 2048, 3072, or 4096 bits. |
