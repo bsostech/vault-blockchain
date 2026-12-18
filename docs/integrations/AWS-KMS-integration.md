@@ -2,7 +2,7 @@
 
 This guide shows how AWS KMS receives a secp256k1 key exported from vault-blockchain through the BYOK API. The API itself is documented in the [BYOK section of the main README](../../README.md#api--byok-bring-your-own-key); the wrapping format and the shell helpers are in [README.md](README.md).
 
-AWS KMS imports key material with `ImportKeyMaterial` and the wrapping algorithm `RSA_AES_KEY_WRAP_SHA_1`. That algorithm expects exactly the bytes of the `.byok` ciphertext (RSA-OAEP with SHA-1, then AES-KWP), so the only conversion is base64url decoding. vault-blockchain needs no AWS-specific code.
+AWS KMS imports key material with `ImportKeyMaterial` and the wrapping algorithm `RSA_AES_KEY_WRAP_SHA_1`. That algorithm expects exactly the bytes of the `.byok` ciphertext (RSA-OAEP with SHA-1, then AES-KWP), which the export API returns without the JSON envelope when called with `format=ciphertext`. vault-blockchain needs no AWS-specific code.
 
 AWS KMS has no BIP-32. It can receive a single-key account (`byok/export/account/:name`) or one account of an HD wallet (`byok/export/wallet/:wallet_id/accounts/:index`), but not a wallet seed.
 
@@ -49,11 +49,14 @@ The AWS identity that does the import needs these KMS actions:
 
    ```bash
    curl -s -X POST -H "X-Vault-Token: $VAULT_TOKEN" \
-     --data "$(jq -n --arg kid "$KEY_ARN" --rawfile pem kek_pub.pem '{kid: $kid, kek_public_key_pem: $pem}')" \
+     --data "$(jq -n --arg kid "$KEY_ARN" --rawfile pem kek_pub.pem \
+       '{kid: $kid, kek_public_key_pem: $pem, format: "ciphertext"}')" \
      "$VAULT_ADDR/v1/blockchain/byok/export/account/alice" > export.json
    jq -r .data.kek_public_key_sha256 export.json   # equals the fingerprint of kek_pub.pem
-   jq -r .data.byok_blob export.json | openssl base64 -d -A | jq -r .ciphertext | b64url_decode > encrypted_key_material.bin
+   jq -r .data.wrapped_key export.json | openssl base64 -d -A > encrypted_key_material.bin
    ```
+
+   Without `format=ciphertext` the response has the whole `.byok` file instead; take its `ciphertext` and decode it with `b64url_decode` to get the same bytes.
 
    `encrypted_key_material.bin` is the KEK modulus length plus 144 bytes: 400, 528, or 656 bytes.
 

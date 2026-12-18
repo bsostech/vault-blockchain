@@ -16,6 +16,7 @@ Cloud KMSs import the same blob through their own APIs instead of PKCS#11. They 
 | Cloud KMS | Guide |
 | --- | --- |
 | AWS KMS | [AWS-KMS-integration.md](AWS-KMS-integration.md) |
+| Google Cloud KMS | [GCP-Cloud-KMS-integration.md](GCP-Cloud-KMS-integration.md) |
 | Azure Key Vault | [Azure-Key-Vault-integration.md](Azure-Key-Vault-integration.md) |
 
 ## How It Works
@@ -70,6 +71,8 @@ Use one KEK per transfer and delete it afterwards. Both sides should compute the
    head -c "$k" ct.bin > rsa_part.bin
    tail -c +$((k + 1)) ct.bin > kwp_part.bin
    ```
+
+   Exporting with `format=ciphertext` gives `ct.bin` directly: `jq -r .data.wrapped_key export.json | base64 -d > ct.bin`.
 
 5. Unwrap in the HSM:
 

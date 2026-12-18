@@ -44,8 +44,8 @@ func pathDerivedAccountExportBYOK() *framework.Path {
 			"/accounts/(?P<index>\\d+)",
 		HelpSynopsis: "Export one derived HD wallet account's private key wrapped for another party's KEK.",
 		HelpDescription: "Derives the private key at m/44'/60'/0'/0/<index>, checks it against the stored " +
-			"account address, and returns it wrapped as PKCS#8 in a .byok blob, the same format as an " +
-			"account export. The account must already exist. The wallet is not changed. Only that one key " +
+			"account address, and returns it wrapped as PKCS#8 in a .byok blob (only the wrapped key with " +
+			"format=ciphertext), the same format as an account export. The account must already exist. The wallet is not changed. Only that one key " +
 			"leaves vault-blockchain, but grant byok/export/ only to trusted operators.",
 		Fields: byok.ExportFields(map[string]*framework.FieldSchema{
 			"wallet_id": {
@@ -108,14 +108,12 @@ func handleDerivedAccountExportBYOK(
 		return nil, fmt.Errorf("wrap private key for wallet %s index %d: %w", walletID, index, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"wallet_id":             walletID,
-			"account_index":         indexStr,
-			"address":               derived.Address,
-			"derivation_path":       derived.DerivationPath,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"wallet_id":       walletID,
+			"account_index":   indexStr,
+			"address":         derived.Address,
+			"derivation_path": derived.DerivationPath,
+		}),
 	}, nil
 }
 

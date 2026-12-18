@@ -43,7 +43,8 @@ func pathWalletExportBYOK() *framework.Path {
 		Pattern:      "byok/export/wallet/" + framework.GenericNameRegex("wallet_id"),
 		HelpSynopsis: "Export an HD wallet's BIP-39 seed wrapped for another party's key exchange key (KEK).",
 		HelpDescription: "Wraps the wallet's 64-byte BIP-39 seed (empty passphrase) for the given RSA public key and " +
-			"returns a .byok blob with key_type bip39-seed. The wallet is not changed. The seed derives every " +
+			"returns a .byok blob with key_type bip39-seed (only the wrapped seed with format=ciphertext). " +
+			"The wallet is not changed. The seed derives every " +
 			"account of the wallet, so grant byok/export/ only to trusted operators.",
 		Fields: byok.ExportFields(map[string]*framework.FieldSchema{
 			"wallet_id": {
@@ -92,11 +93,9 @@ func handleWalletExportBYOK(
 		return nil, fmt.Errorf("wrap seed for wallet %s: %w", walletID, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"wallet_id":             walletID,
-			"key_type":              byokcrypto.KeyTypeBIP39Seed,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"wallet_id": walletID,
+			"key_type":  byokcrypto.KeyTypeBIP39Seed,
+		}),
 	}, nil
 }
