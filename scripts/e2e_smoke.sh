@@ -8,7 +8,7 @@
 # There is no standalone read/write on blockchain/wallets/:wallet_id (touch was removed); use LIST
 # wallets/ or derived account paths instead.
 #
-# New derived accounts are created with vault write -force on .../wallets/:id/accounts/ (server picks
+# New derived accounts are created with vault write -force on .../wallets/:id/accounts (server picks
 # the next index), or vault write .../wallets/:id/accounts/batch count=N (up to 10000 per request).
 # Per-index paths .../accounts/:index/{sign,sign-tx,...} still register Create and
 # Update with the same handler so Vault can route HTTP writes after ExistenceCheck (usually Update).
@@ -103,7 +103,8 @@ echo "== import wallet ${E2E_WALLET} (deterministic mnemonic) =="
 vault write "blockchain/wallets/${E2E_WALLET}/import" mnemonic="${MNEMONIC}"
 
 echo "== auto-derive first account (assigned index 0) =="
-# Create is on .../accounts/ (no index in path); Vault CLI needs -force when there are no k=v fields.
+# Create is on .../accounts (no index in path; the CLI drops the trailing slash of wallet_accounts_root);
+# Vault CLI needs -force when there are no k=v fields.
 DERIVE_JSON="$(vault_write_force_json "${wallet_accounts_root}")"
 IDX="$(require_jq "${DERIVE_JSON}" '.data.account_index // empty' 'expected .data.account_index from derive')"
 if [[ "${IDX}" != "0" ]]; then

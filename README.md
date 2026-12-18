@@ -228,7 +228,7 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign.
+* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign. A missing `0x` prefix, odd length, or non-hex character is rejected with `400` (for example `decode data hex: hex string without 0x prefix`).
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
 
@@ -383,7 +383,7 @@ No parameters.
 #### Parameters
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign.
+* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign. A missing `0x` prefix, odd length, or non-hex character is rejected with `400` (for example `decode data hex: hex string without 0x prefix`).
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
 
