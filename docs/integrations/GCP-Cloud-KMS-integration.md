@@ -128,4 +128,4 @@ Export copies the key: the account in vault-blockchain is unchanged.
 | Error | Likely cause |
 | ----- | ------------ |
 | Version `IMPORT_FAILED`: `The key material in the import request couldn't be unwrapped or wasn't formatted correctly.` | The import job uses a `sha256` import method, the blob was wrapped for a different import job's public key, or it was modified. Use a `sha1` import job and export again. The message does not say which. |
-| `invalid_kek_public_key` | On export: the PEM is not the import job's public key from step 2. |
+| `invalid_kek_public_key` | On export: the PEM is not an RSA public key of 2048, 3072, or 4096 bits. |
