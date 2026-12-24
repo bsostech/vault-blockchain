@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -171,9 +172,25 @@ func TestNormalizeMnemonic(t *testing.T) {
 		"  " + testMnemonicHD + "  ",
 		"abandon  abandon\tabandon abandon abandon abandon abandon abandon abandon abandon abandon\r\nabout",
 		"Abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon ABOUT",
+		// Full-width letters and ideographic spaces, as typed with a CJK input method; NFKD maps them to ASCII.
+		"ａｂａｎｄｏｎ\u3000abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon ａｂｏｕｔ",
 	} {
 		if got := NormalizeMnemonic(in); got != testMnemonicHD {
 			t.Errorf("NormalizeMnemonic(%q) = %q, want %q.", in, got, testMnemonicHD)
 		}
+	}
+}
+
+// TestNormalizeMnemonic_compatibilityCharacters verifies NFKD turns ligatures, as copied from a PDF, back into
+// wordlist words, giving the same string, and so the same seed, as the ASCII form.
+func TestNormalizeMnemonic_compatibilityCharacters(t *testing.T) {
+	t.Parallel()
+	const ascii = "fiscal office stuff buffalo coffee affair differ traffic giraffe sniff afford effort"
+	ligature := strings.NewReplacer("ffi", "\uFB03", "ff", "\uFB00", "fi", "\uFB01").Replace(ascii)
+	if ligature == ascii {
+		t.Fatal("sanity: expected ligatures in the test input.")
+	}
+	if got := NormalizeMnemonic(ligature); got != ascii {
+		t.Fatalf("NormalizeMnemonic(%q) = %q, want %q.", ligature, got, ascii)
 	}
 }
