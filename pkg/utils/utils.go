@@ -19,8 +19,9 @@ package utils
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"math/big"
-	"regexp"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common/math"
 )
@@ -42,17 +43,23 @@ func ZeroKey(k *ecdsa.PrivateKey) {
 	k.D.SetInt64(0)
 }
 
-// ValidNumber returns a valid positive integer
-func ValidNumber(input string) *big.Int {
-	if input == "" {
-		return big.NewInt(0)
+// ErrInvalidUint256 is returned by ParseUint256 for input that is not a non-negative integer of at most 256 bits.
+var ErrInvalidUint256 = errors.New("must be a non-negative integer of at most 256 bits, in decimal or 0x-prefixed hex")
+
+// ParseUint256 parses a non-negative integer of at most 256 bits, written in decimal or as 0x-prefixed hex,
+// ignoring surrounding whitespace. Empty input, junk, negative numbers, and values wider than 256 bits
+// return ErrInvalidUint256.
+func ParseUint256(input string) (*big.Int, error) {
+	s := strings.TrimSpace(input)
+	// Reject a sign outright: "-0" would otherwise parse as zero.
+	if s == "" || s[0] == '-' {
+		return nil, ErrInvalidUint256
 	}
-	matched, err := regexp.MatchString("([0-9])", input)
-	if !matched || err != nil {
-		return nil
+	v, ok := math.ParseBig256(s)
+	if !ok {
+		return nil, ErrInvalidUint256
 	}
-	amount := math.MustParseBig256(input)
-	return amount.Abs(amount)
+	return v, nil
 }
 
 // ZeroBytes overwrites b with zeros. Use it to clear sensitive buffers (for example DER-encoded keys) after use.

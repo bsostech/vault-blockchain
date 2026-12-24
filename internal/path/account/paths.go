@@ -485,37 +485,16 @@ func handleSingleKeySignTxType0(ctx context.Context, req *logical.Request, data 
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSingleKeySigningKeyForTx(ctx, req.Storage, name)
 	if err != nil {
 		return RespondLoadSingleKeyAccountError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signType0TxSingleKey(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signType0TxSingleKey(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 const txTypeLabelEthereumType0 = "legacy"
@@ -605,37 +584,16 @@ func handleSingleKeySignTxEIP1559(ctx context.Context, req *logical.Request, dat
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSingleKeySigningKeyForTx(ctx, req.Storage, name)
 	if err != nil {
 		return RespondLoadSingleKeyAccountError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signEIP1559TxSingleKey(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signEIP1559TxSingleKey(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // loadSingleKeySigningKeyForTx loads the account and returns an ECDSA key plus a zeroing cleanup.

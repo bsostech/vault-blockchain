@@ -270,37 +270,16 @@ func handleWalletSignTxType0(ctx context.Context, req *logical.Request, data *fr
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSigningKeyForTx(ctx, req.Storage, walletID, indexStr)
 	if err != nil {
 		return RespondLoadWalletKeyError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signType0Tx(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signType0Tx(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // walletSignTxEIP1559Fields returns field schemas for wallet EIP-1559 transaction requests.
@@ -393,37 +372,16 @@ func handleWalletSignTxEIP1559(ctx context.Context, req *logical.Request, data *
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSigningKeyForTx(ctx, req.Storage, walletID, indexStr)
 	if err != nil {
 		return RespondLoadWalletKeyError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signEIP1559Tx(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signEIP1559Tx(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // loadSigningKeyForTx loads the derived signing key and builds a model.Account for tx response helpers.
