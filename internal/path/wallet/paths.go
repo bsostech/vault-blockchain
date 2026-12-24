@@ -201,11 +201,11 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		"index":     {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
@@ -217,7 +217,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -225,7 +225,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
@@ -234,7 +234,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_price": {
 			Type:        framework.TypeString,
-			Description: "Gas price in wei (decimal).",
+			Description: "Gas price in wei (decimal or 0x-prefixed hex).",
 			Default:     "0",
 		},
 		"chainID": {
@@ -289,11 +289,11 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		"index":     {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
@@ -305,7 +305,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -313,7 +313,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
@@ -322,7 +322,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"max_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max fee per gas (wei, decimal). Alias: maxFeePerGas.",
+			Description: "Max fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxFeePerGas.",
 		},
 		"maxFeePerGas": {
 			Type:        framework.TypeString,
@@ -330,7 +330,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"max_priority_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max priority fee per gas (wei, decimal). Alias: maxPriorityFeePerGas.",
+			Description: "Max priority fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxPriorityFeePerGas.",
 		},
 		"maxPriorityFeePerGas": {
 			Type:        framework.TypeString,
