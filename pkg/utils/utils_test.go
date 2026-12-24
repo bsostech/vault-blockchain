@@ -19,6 +19,7 @@ package utils
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -84,59 +85,31 @@ func TestZeroKey_nilD(t *testing.T) {
 	ZeroKey(&pk)
 }
 
-func TestValidNumber(t *testing.T) {
+// TestParseUint256 verifies ParseUint256 accepts decimal and 0x hex, and returns an error, never a panic,
+// for everything else.
+func TestParseUint256(t *testing.T) {
 	t.Parallel()
-	t.Run("empty", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber(""); got.Cmp(big.NewInt(0)) != 0 {
-			t.Fatalf("got %v want 0.", got)
+	maxU256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	for in, want := range map[string]*big.Int{
+		"0":              big.NewInt(0),
+		"100":            big.NewInt(100),
+		" 7 ":            big.NewInt(7),
+		"0xff":           big.NewInt(255),
+		"0XFF":           big.NewInt(255),
+		maxU256.String(): maxU256,
+	} {
+		got, err := ParseUint256(in)
+		if err != nil || got.Cmp(want) != 0 {
+			t.Errorf("ParseUint256(%q) = %v, %v; want %v.", in, got, err, want)
 		}
-	})
-	t.Run("zero", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("0"); got.Cmp(big.NewInt(0)) != 0 {
-			t.Fatalf("got %v want 0.", got)
+	}
+	tooWide := new(big.Int).Lsh(big.NewInt(1), 256).String()
+	for _, in := range []string{"", "   ", "not-a-number", "12abc", "1a", "1.5", "1e18", "-5", "-0", "+5", "0x", "0xzz", "0x-1", "0X-1", "0x-0", "0x+5", "1_000", "0x_ff", "1 000", tooWide} {
+		got, err := ParseUint256(in)
+		if !errors.Is(err, ErrInvalidUint256) || got != nil {
+			t.Errorf("ParseUint256(%q) = %v, %v; want ErrInvalidUint256.", in, got, err)
 		}
-	})
-	t.Run("decimal", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("100"); got.Cmp(big.NewInt(100)) != 0 {
-			t.Fatalf("got %v want 100.", got)
-		}
-	})
-	t.Run("abs_negative", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("-5"); got.Cmp(big.NewInt(5)) != 0 {
-			t.Fatalf("got %v want 5.", got)
-		}
-	})
-	t.Run("hex", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("0xff"); got.Cmp(big.NewInt(255)) != 0 {
-			t.Fatalf("got %v want 255.", got)
-		}
-	})
-	t.Run("no_digit", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("not-a-number"); got != nil {
-			t.Fatalf("got %v want nil.", got)
-		}
-	})
-	t.Run("whitespace_only", func(t *testing.T) {
-		t.Parallel()
-		if got := ValidNumber("   "); got != nil {
-			t.Fatalf("got %v want nil.", got)
-		}
-	})
-	t.Run("malformed_decimal_panics", func(t *testing.T) {
-		t.Parallel()
-		defer func() {
-			if r := recover(); r == nil {
-				t.Fatal("expected panic: MustParseBig256 rejects digit-then-junk strings.")
-			}
-		}()
-		_ = ValidNumber("12abc")
-	})
+	}
 }
 
 // TestZeroBytes verifies ZeroBytes clears every byte and tolerates nil input.

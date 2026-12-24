@@ -196,27 +196,29 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `gas_price` `(string: <optional>)` - Gas price in wei (decimal). Default `0`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
 * `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
 
 ##### `POST blockchain/wallets/:wallet_id/accounts/:index/sign-tx/eip1559`
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal). Alias: `maxFeePerGas`.
-* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal). Alias: `maxPriorityFeePerGas`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
+* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
 * `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+
+Every number is a non-negative integer, in decimal or as 0x-prefixed hex, and must fit the field: 256 bits for amounts and fees, 64 bits for `nonce` and `gas_limit`. A field that is present but malformed, such as `1.5`, `1e18`, `-1`, or `21000abc`, or a `to` that is not a valid address, is refused with HTTP 400 and nothing is signed. It is never replaced by a default or by the zero address. A field and its alias, such as `value` and `amount` or `to` and `address_to`, may both be sent only if both are valid and they agree; otherwise the request is refused. Each field must be a string or a JSON number; `null` or `true`/`false` is refused rather than read as omitted, `1`, or `0`, so leave a field out to get its default (and leave `to` out for contract creation).
 
 ### Wallet Sign Data
 
@@ -353,26 +355,28 @@ No parameters.
 ##### `POST blockchain/accounts/:name/sign-tx/legacy`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `gas_price` `(string: <optional>)` - Gas price in wei (decimal). Default `0`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
 * `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
 
 ##### `POST blockchain/accounts/:name/sign-tx/eip1559`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal). Alias: `maxFeePerGas`.
-* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal). Alias: `maxPriorityFeePerGas`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
+* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
 * `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+
+Numbers and `to` are validated as for [wallet sign-tx](#wallet-sign-transaction): malformed input is refused with HTTP 400 and nothing is signed.
 
 ### Sign Data
 
