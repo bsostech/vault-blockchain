@@ -40,8 +40,8 @@ type TxCommonFields struct {
 	To *common.Address
 }
 
-// errChainIDZero is returned for chain_id 0 (or below, should a parser ever let a sign through), which no network uses and which EIP-155 does not protect against replay.
-var errChainIDZero = errors.New("invalid chain_id: must be greater than 0")
+// errChainIDNotPositive rejects chain_id 0, which no network uses and EIP-155 cannot protect from replay.
+var errChainIDNotPositive = errors.New("invalid chain_id: must be greater than 0")
 
 // TxCommonFields parses and validates chain_id (alias chainID), nonce, gas_limit, value (alias amount), data,
 // and to (alias address_to). Every error describes bad input and belongs in a 400 response.
@@ -55,7 +55,7 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 		return nil, err
 	}
 	if chainID.Sign() <= 0 {
-		return nil, errChainIDZero
+		return nil, errChainIDNotPositive
 	}
 	gasLimit, err := f.MustGetUint64("gas_limit")
 	if err != nil {
@@ -76,13 +76,9 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 			return nil, fmt.Errorf("invalid data hex: %w", err)
 		}
 	}
-	var to *common.Address
-	if toStr := f.GetStringFirstNonEmpty("to", "address_to"); toStr != "" {
-		addr, err := ethutil.ParseAddress(toStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid to: %w", err)
-		}
-		to = &addr
+	to, err := f.optionalAddressAny("to", "address_to")
+	if err != nil {
+		return nil, err
 	}
 	return &TxCommonFields{
 		ChainID:  chainID,
@@ -92,4 +88,29 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 		Data:     data,
 		To:       to,
 	}, nil
+}
+
+// optionalAddressAny parses every non-empty value among keys (aliases of one address field) with
+// ethutil.ParseAddress. It returns nil when every key is empty, and an error when a value is invalid or two
+// aliases name different addresses.
+func (f *FieldDataWrapper) optionalAddressAny(keys ...string) (*common.Address, error) {
+	var got *common.Address
+	var gotKey string
+	for _, k := range keys {
+		s := f.GetString(k, "")
+		if s == "" {
+			continue
+		}
+		addr, err := ethutil.ParseAddress(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: %w", k, err)
+		}
+		if got != nil && *got != addr {
+			return nil, fmt.Errorf("conflicting values for %s and %s", gotKey, k)
+		}
+		if got == nil {
+			got, gotKey = &addr, k
+		}
+	}
+	return got, nil
 }

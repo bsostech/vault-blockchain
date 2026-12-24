@@ -42,15 +42,21 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"value hex negative": {"value": "0x-1"},
 	"chain_id hex sign":  {"chain_id": "0x-1"},
 	"amount junk":        {"amount": "abc"},
-	"gas_price exponent": {"gas_price": "1e9"},
-	"max_fee junk":       {"max_fee_per_gas": "2x"},
-	"tip junk":           {"max_priority_fee_per_gas": "1x"},
-	"to junk":            {"to": "0xZZZZ"},
-	"to word":            {"to": "hello"},
-	"to short":           {"to": "0x1234"},
-	"to 21 bytes":        {"to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8ff"},
-	"to bad checksum":    {"to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"},
-	"address_to junk":    {"address_to": "0xZZZZ"},
+	// The base request already sets chain_id, value, to and both fees, so these send both aliases of a field.
+	"chainID conflicts":         {"chainID": "5"},
+	"amount conflicts":          {"amount": "2"},
+	"address_to conflicts":      {"address_to": "0x000000000000000000000000000000000000dEaD"},
+	"maxFeePerGas conflicts":    {"maxFeePerGas": "3"},
+	"maxPriorityFeePerGas junk": {"maxPriorityFeePerGas": "1x"},
+	"gas_price exponent":        {"gas_price": "1e9"},
+	"max_fee junk":              {"max_fee_per_gas": "2x"},
+	"tip junk":                  {"max_priority_fee_per_gas": "1x"},
+	"to junk":                   {"to": "0xZZZZ"},
+	"to word":                   {"to": "hello"},
+	"to short":                  {"to": "0x1234"},
+	"to 21 bytes":               {"to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8ff"},
+	"to bad checksum":           {"to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"},
+	"address_to junk":           {"address_to": "0xZZZZ"},
 }
 
 // signTxFieldData builds FieldData with the path's own schema, so schema defaults such as gas_limit=21000 apply.
@@ -103,13 +109,6 @@ func TestSignTx_rejectsBadInput(t *testing.T) {
 			}
 			for k, v := range override {
 				raw[k] = v
-			}
-			// to and value take precedence over their aliases, so drop them to exercise the alias.
-			if _, ok := override["address_to"]; ok {
-				delete(raw, "to")
-			}
-			if _, ok := override["amount"]; ok {
-				delete(raw, "value")
 			}
 			resp, err := func() (resp *logical.Response, err error) {
 				defer func() {

@@ -48,9 +48,12 @@ func (f *FieldDataWrapper) GetStringFirstNonEmpty(keys ...string) string {
 	return ""
 }
 
-// OptionalBigIntAny parses the first non-empty value among keys with utils.ParseUint256, or returns defaultVal
-// when every key is empty. A value that is present but invalid is an error, never replaced by defaultVal.
+// OptionalBigIntAny parses every non-empty value among keys (aliases of one field) with utils.ParseUint256, or
+// returns defaultVal when every key is empty. A value that is present but invalid is an error, never replaced
+// by defaultVal, and so are two aliases whose values differ.
 func (f *FieldDataWrapper) OptionalBigIntAny(defaultVal *big.Int, keys ...string) (*big.Int, error) {
+	var got *big.Int
+	var gotKey string
 	for _, k := range keys {
 		s := f.GetString(k, "")
 		if s == "" {
@@ -60,13 +63,20 @@ func (f *FieldDataWrapper) OptionalBigIntAny(defaultVal *big.Int, keys ...string
 		if err != nil {
 			return nil, fmt.Errorf("invalid %s: %w", k, err)
 		}
-		return bi, nil
+		if got != nil && got.Cmp(bi) != 0 {
+			return nil, fmt.Errorf("conflicting values for %s and %s", gotKey, k)
+		}
+		if got == nil {
+			got, gotKey = bi, k
+		}
 	}
-	return defaultVal, nil
+	if got == nil {
+		return defaultVal, nil
+	}
+	return got, nil
 }
 
-// MustGetBigIntAny parses the first non-empty value among keys with utils.ParseUint256 and errors when every
-// key is empty or the value is invalid.
+// MustGetBigIntAny is OptionalBigIntAny with no default: it also errors when every key is empty.
 func (f *FieldDataWrapper) MustGetBigIntAny(keys ...string) (*big.Int, error) {
 	bi, err := f.OptionalBigIntAny(nil, keys...)
 	if err != nil {

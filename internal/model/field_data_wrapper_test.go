@@ -56,8 +56,8 @@ func TestGetStringFirstNonEmpty(t *testing.T) {
 	}
 }
 
-// TestOptionalBigIntAny verifies OptionalBigIntAny takes the first non-empty alias, falls back to the default only
-// when every alias is empty, and errors instead of falling back when the value is invalid.
+// TestOptionalBigIntAny verifies OptionalBigIntAny accepts any non-empty alias, falls back to the default only
+// when every alias is empty, and errors instead of falling back when a value is invalid or two aliases disagree.
 func TestOptionalBigIntAny(t *testing.T) {
 	t.Parallel()
 	def := big.NewInt(99)
@@ -66,7 +66,7 @@ func TestOptionalBigIntAny(t *testing.T) {
 		want *big.Int
 	}{
 		"amount alias":  {map[string]interface{}{"amount": "5"}, big.NewInt(5)},
-		"value first":   {map[string]interface{}{"value": "7", "amount": "5"}, big.NewInt(7)},
+		"aliases agree": {map[string]interface{}{"value": "16", "amount": "0x10"}, big.NewInt(16)},
 		"empty skipped": {map[string]interface{}{"value": "", "amount": "5"}, big.NewInt(5)},
 		"default":       {map[string]interface{}{}, def},
 	} {
@@ -76,10 +76,13 @@ func TestOptionalBigIntAny(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v.", name, got, err, tc.want)
 		}
 	}
-	for _, bad := range []string{"abc", "1.5", "1e18", "-5", "12abc"} {
-		w := fieldDataForTest(t, map[string]interface{}{"value": bad}, "value", "amount")
+	for _, raw := range []map[string]interface{}{
+		{"value": "abc"}, {"value": "1.5"}, {"value": "1e18"}, {"value": "-5"}, {"value": "12abc"},
+		{"value": "7", "amount": "5"}, {"value": "7", "amount": "abc"},
+	} {
+		w := fieldDataForTest(t, raw, "value", "amount")
 		if got, err := w.OptionalBigIntAny(def, "value", "amount"); err == nil || got != nil {
-			t.Errorf("value=%q: got %v, %v; want an error and no default.", bad, got, err)
+			t.Errorf("%v: got %v, %v; want an error and no default.", raw, got, err)
 		}
 	}
 }
