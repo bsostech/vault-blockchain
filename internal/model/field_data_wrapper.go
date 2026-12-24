@@ -20,6 +20,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/hashicorp/vault/sdk/framework"
@@ -161,16 +162,29 @@ func (f *FieldDataWrapper) MustGetUint64(key string) (uint64, error) {
 	return bigInt.Uint64(), nil
 }
 
+// maxExactJSONInteger bounds the JSON numbers checkScalar accepts: every integer below 2^53 survives a float64,
+// and nothing at or above it is guaranteed to.
+const maxExactJSONInteger = 1 << 53
+
 // checkScalar errors when key was sent with a value that is neither a string nor a JSON number, such as null
 // or a boolean. Vault would otherwise turn null into the field's default and true or false into "1" or "0",
 // so a typo in a client would be signed as a real value. A key that was not sent passes.
+//
+// Over the plugin's gRPC transport the SDK decodes request data with plain json.Unmarshal, so a JSON number
+// arrives as float64. It is accepted only as an integer below 2^53: a larger literal such as
+// 1000000000000000001 has already been rounded to a different value, which must not be signed.
 func (f *FieldDataWrapper) checkScalar(key string) error {
 	v, ok := f.Raw[key]
 	if !ok {
 		return nil
 	}
-	switch v.(type) {
+	switch n := v.(type) {
 	case string, json.Number:
+		return nil
+	case float64:
+		if n != math.Trunc(n) || math.Abs(n) >= maxExactJSONInteger {
+			return fmt.Errorf("invalid %s: a JSON number must be an integer below 2^53; send larger values as a string", key)
+		}
 		return nil
 	case nil:
 		return fmt.Errorf("invalid %s: must not be null; omit the field instead", key)

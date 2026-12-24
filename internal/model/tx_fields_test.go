@@ -145,3 +145,37 @@ func TestTxCommonFields_rejects(t *testing.T) {
 		}
 	}
 }
+
+// TestTxCommonFields_pluginJSONNumbers verifies JSON numbers as they reach the plugin over gRPC, where the SDK
+// decodes request data with plain json.Unmarshal into float64: small integers are accepted, and anything a
+// float64 may have rounded is refused instead of signed as a different value.
+func TestTxCommonFields_pluginJSONNumbers(t *testing.T) {
+	t.Parallel()
+
+	decode := func(body string) map[string]interface{} {
+		raw := map[string]interface{}{}
+		if err := json.Unmarshal([]byte(body), &raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	tx, err := txFieldsForTest(t, decode(`{"chain_id": 11155111, "nonce": 3, "gas_limit": 50000, "value": 9007199254740991}`)).TxCommonFields()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tx.ChainID.Int64() != 11155111 || tx.Nonce != 3 || tx.GasLimit != 50000 || tx.Value.Int64() != 9007199254740991 {
+		t.Fatalf("chain_id=%v nonce=%d gas_limit=%d value=%v", tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value)
+	}
+
+	for name, body := range map[string]string{
+		"value rounded":  `{"chain_id": 1, "value": 1000000000000000001}`,
+		"value at 2^53":  `{"chain_id": 1, "value": 9007199254740992}`,
+		"nonce fraction": `{"chain_id": 1, "nonce": 1.5}`,
+		"chain_id huge":  `{"chain_id": 1e30}`,
+	} {
+		if _, err := txFieldsForTest(t, decode(body)).TxCommonFields(); err == nil {
+			t.Errorf("%s: %s was accepted; want an error.", name, body)
+		}
+	}
+}
