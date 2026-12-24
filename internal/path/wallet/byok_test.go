@@ -30,7 +30,6 @@ import (
 	"encoding/pem"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
@@ -56,10 +55,9 @@ type walletBYOKEnv struct {
 
 func newWalletBYOKEnv(t *testing.T) *walletBYOKEnv {
 	t.Helper()
-	var mu sync.Map
 	return &walletBYOKEnv{
 		t:    t,
-		b:    &framework.Backend{Paths: Paths(&mu)},
+		b:    &framework.Backend{Paths: Paths()},
 		s:    &logical.InmemStorage{},
 		keks: map[string]*rsa.PrivateKey{},
 	}
@@ -384,8 +382,7 @@ func TestWalletExportBYOK_rejects(t *testing.T) {
 // where the user policy's wallets/<entity>/* wildcard would grant it to every user.
 func TestWalletExportPathOutsideWallets(t *testing.T) {
 	t.Parallel()
-	var mu sync.Map
-	for _, p := range Paths(&mu) {
+	for _, p := range Paths() {
 		if strings.HasPrefix(p.Pattern, "wallets/") && strings.Contains(p.Pattern, "export") {
 			t.Fatalf("export path %q is under wallets/", p.Pattern)
 		}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -23,14 +22,16 @@ import (
 )
 
 // Paths returns all wallet (HD) paths.
-func Paths(walletMu *sync.Map) []*framework.Path {
+// Each call creates a new wallet lock set, so call it once per backend.
+func Paths() []*framework.Path {
+	locks := newWalletLocks()
 	return []*framework.Path{
 		pathListWallets(),
-		pathWalletCreateAuto(),
-		pathWalletImport(),
+		pathWalletCreateAuto(locks),
+		pathWalletImport(locks),
 		pathDerivedAccount(),
-		pathBatchDerivedAccounts(walletMu),
-		pathListDerivedAccounts(walletMu),
+		pathBatchDerivedAccounts(locks),
+		pathListDerivedAccounts(locks),
 		pathWalletSignTxLegacy(),
 		pathWalletSignTxEIP1559(),
 		pathWalletSign(),
@@ -43,11 +44,11 @@ func Paths(walletMu *sync.Map) []*framework.Path {
 	}
 }
 
-// pathListWallets registers LIST on wallets/ for wallet_id values with a seed.
+// pathListWallets registers LIST on wallets/ for the wallet_id values stored under it.
 func pathListWallets() *framework.Path {
 	return &framework.Path{
 		Pattern:        "wallets/?",
-		HelpSynopsis:   "List wallet_id values that have a stored seed",
+		HelpSynopsis:   "List the wallet_id values stored under wallets/",
 		Fields:         map[string]*framework.FieldSchema{},
 		ExistenceCheck: nil,
 		Callbacks: map[logical.Operation]framework.OperationFunc{
@@ -57,7 +58,7 @@ func pathListWallets() *framework.Path {
 }
 
 // pathWalletCreateAuto registers wallets/:wallet_id/create for auto-generated mnemonics.
-func pathWalletCreateAuto() *framework.Path {
+func pathWalletCreateAuto(locks walletLocks) *framework.Path {
 	return &framework.Path{
 		Pattern:      "wallets/" + framework.GenericNameRegex("wallet_id") + "/create",
 		HelpSynopsis: "Create a new wallet with a randomly generated BIP-39 mnemonic (24 words).",
@@ -69,7 +70,7 @@ func pathWalletCreateAuto() *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletSeed(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: handleWalletCreateAuto,
+			logical.CreateOperation: makeHandleWalletCreateAuto(locks),
 			logical.UpdateOperation: func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 				_ = ctx
 				if _, ok := data.Get("wallet_id").(string); !ok {
@@ -82,7 +83,7 @@ func pathWalletCreateAuto() *framework.Path {
 }
 
 // pathWalletImport registers wallets/:wallet_id/import for user-supplied mnemonics.
-func pathWalletImport() *framework.Path {
+func pathWalletImport(locks walletLocks) *framework.Path {
 	return &framework.Path{
 		Pattern:      "wallets/" + framework.GenericNameRegex("wallet_id") + "/import",
 		HelpSynopsis: "Create a wallet from an existing BIP-39 mnemonic.",
@@ -99,7 +100,7 @@ func pathWalletImport() *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletSeed(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: handleWalletImport,
+			logical.CreateOperation: makeHandleWalletImport(locks),
 			logical.UpdateOperation: func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 				_ = ctx
 				if _, err := model.NewFieldDataWrapper(data).MustGetString("wallet_id"); err != nil {
@@ -136,7 +137,7 @@ func pathDerivedAccount() *framework.Path {
 
 // pathBatchDerivedAccounts registers POST on wallets/:wallet_id/accounts/batch to create
 // multiple derived accounts in one request (bounded by maxBatchDerivedAccounts in crud.go).
-func pathBatchDerivedAccounts(walletMu *sync.Map) *framework.Path {
+func pathBatchDerivedAccounts(locks walletLocks) *framework.Path {
 	walletID := framework.GenericNameRegex("wallet_id")
 	return &framework.Path{
 		Pattern:      "wallets/" + walletID + "/accounts/batch",
@@ -151,18 +152,18 @@ func pathBatchDerivedAccounts(walletMu *sync.Map) *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletDerivedAccountsRoot(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: makeHandleBatchDerivedAccountCreate(walletMu),
-			logical.UpdateOperation: makeHandleBatchDerivedAccountCreate(walletMu),
+			logical.CreateOperation: makeHandleBatchDerivedAccountCreate(locks),
+			logical.UpdateOperation: makeHandleBatchDerivedAccountCreate(locks),
 		},
 	}
 }
 
 // pathListDerivedAccounts registers LIST (wallets/:wallet_id/accounts/), auto-create, and range-read
 // (wallets/:wallet_id/accounts).
-// POST derives and stores the next account using the auto-increment counter; walletMu ensures
+// POST derives and stores the next account using the auto-increment counter; the wallet lock ensures
 // the counter read-increment-write sequence is atomic within a single Vault active node.
 // GET (ReadOperation) with query params start and end returns an inclusive range of account metadata.
-func pathListDerivedAccounts(walletMu *sync.Map) *framework.Path {
+func pathListDerivedAccounts(locks walletLocks) *framework.Path {
 	walletID := framework.GenericNameRegex("wallet_id")
 	return &framework.Path{
 		Pattern:      "wallets/" + walletID + "/accounts/?",
@@ -182,8 +183,8 @@ func pathListDerivedAccounts(walletMu *sync.Map) *framework.Path {
 		Callbacks: map[logical.Operation]framework.OperationFunc{
 			logical.ListOperation:   handleListDerivedAccounts,
 			logical.ReadOperation:   handleReadDerivedAccountsRange,
-			logical.CreateOperation: makeHandleDerivedAccountCreate(walletMu),
-			logical.UpdateOperation: makeHandleDerivedAccountCreate(walletMu),
+			logical.CreateOperation: makeHandleDerivedAccountCreate(locks),
+			logical.UpdateOperation: makeHandleDerivedAccountCreate(locks),
 		},
 	}
 }
