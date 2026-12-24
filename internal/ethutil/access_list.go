@@ -25,11 +25,15 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 )
 
-// ParseAccessListJSON parses an EIP-2930 access list from JSON.
+// ParseAccessListJSON parses an EIP-2930 access list from a JSON array; empty input means no access list.
 func ParseAccessListJSON(raw string) (ethtypes.AccessList, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
+	}
+	// json.Unmarshal reads the literal null as an empty list, so "null" would sign as if access_list were omitted.
+	if !strings.HasPrefix(raw, "[") {
+		return nil, fmt.Errorf("access_list JSON: must be an array")
 	}
 	var al ethtypes.AccessList
 	if err := json.Unmarshal([]byte(raw), &al); err != nil {

@@ -81,5 +81,16 @@ func TestParseAccessListJSON(t *testing.T) {
 			t.Fatal("expected error.")
 		}
 	})
+
+	t.Run("non_array_returns_error", func(t *testing.T) {
+		t.Parallel()
+
+		// "null" in particular decodes to an empty list and would sign as if access_list were omitted.
+		for _, raw := range []string{"null", " null ", "{}", "5", `"x"`, "true"} {
+			if got, err := ParseAccessListJSON(raw); err == nil {
+				t.Errorf("ParseAccessListJSON(%q) = %v; want an error.", raw, got)
+			}
+		}
+	})
 }
 

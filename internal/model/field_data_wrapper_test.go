@@ -18,6 +18,7 @@
 package model
 
 import (
+	"encoding/json"
 	"math/big"
 	"testing"
 
@@ -39,21 +40,6 @@ func fieldDataForTest(t *testing.T, raw map[string]interface{}, schemaKeys ...st
 		schema[k] = &framework.FieldSchema{Type: framework.TypeString}
 	}
 	return NewFieldDataWrapper(&framework.FieldData{Raw: raw, Schema: schema})
-}
-
-// TestGetStringFirstNonEmpty verifies GetStringFirstNonEmpty skips empty strings and handles all-missing keys.
-func TestGetStringFirstNonEmpty(t *testing.T) {
-	t.Parallel()
-	w := fieldDataForTest(t, map[string]interface{}{
-		"a": "",
-		"b": "ok",
-	}, "a", "b", "missing", "x")
-	if got := w.GetStringFirstNonEmpty("a", "b"); got != "ok" {
-		t.Fatalf("got %q", got)
-	}
-	if got := w.GetStringFirstNonEmpty("missing", "x"); got != "" {
-		t.Fatalf("got %q want empty", got)
-	}
 }
 
 // TestOptionalBigIntAny verifies OptionalBigIntAny accepts any non-empty alias, falls back to the default only
@@ -177,6 +163,31 @@ func TestOptionalUint64(t *testing.T) {
 		w = fieldDataForTest(t, map[string]interface{}{"n": bad}, "n")
 		if _, err := w.OptionalUint64("n", 3); err == nil {
 			t.Errorf("n=%q: want an error, not the default", bad)
+		}
+	}
+}
+
+// TestOptionalString verifies OptionalString returns "" for an unset key, the value for a string or a JSON number,
+// and an error for null or a boolean instead of "" or "1"/"0".
+func TestOptionalString(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		raw  map[string]interface{}
+		want string
+	}{
+		"unset":       {map[string]interface{}{}, ""},
+		"string":      {map[string]interface{}{"k": "[]"}, "[]"},
+		"empty":       {map[string]interface{}{"k": ""}, ""},
+		"json number": {map[string]interface{}{"k": json.Number("5")}, "5"},
+	} {
+		got, err := fieldDataForTest(t, tc.raw, "k").OptionalString("k")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q.", name, got, err, tc.want)
+		}
+	}
+	for name, v := range map[string]interface{}{"null": nil, "true": true, "false": false} {
+		if got, err := fieldDataForTest(t, map[string]interface{}{"k": v}, "k").OptionalString("k"); err == nil {
+			t.Errorf("%s: got %q; want an error, not an empty or converted value.", name, got)
 		}
 	}
 }

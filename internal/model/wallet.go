@@ -27,6 +27,7 @@ import (
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/tyler-smith/go-bip39"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/bsostech/vault-blockchain/pkg/utils"
 )
@@ -36,11 +37,12 @@ type WalletSeed struct {
 	Mnemonic string `json:"mnemonic"`
 }
 
-// NormalizeMnemonic lowercases a mnemonic and joins its words with single spaces, the form standard wallets
-// (MetaMask, ethers.js) derive from. BIP-39 builds the seed from the exact string, so without this a trailing
-// newline or a double space would give a different wallet than the one the words mean.
+// NormalizeMnemonic applies Unicode NFKD as BIP-39 requires, lowercases the result, and joins its words with
+// single spaces, the form standard wallets (MetaMask, ethers.js) derive from. BIP-39 builds the seed from the
+// exact string, so without this a trailing newline or a double space would give a different wallet than the
+// one the words mean, and ligatures (from PDFs) or full-width letters would be refused.
 func NormalizeMnemonic(mnemonic string) string {
-	return strings.Join(strings.Fields(strings.ToLower(mnemonic)), " ")
+	return strings.Join(strings.Fields(strings.ToLower(norm.NFKD.String(mnemonic))), " ")
 }
 
 // WalletCounter tracks the next auto-increment index for derived accounts; stored at wallets/<wallet_id>/counter.

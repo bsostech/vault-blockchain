@@ -20,6 +20,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/hashicorp/vault/sdk/framework"
@@ -37,16 +38,6 @@ func NewFieldDataWrapper(data *framework.FieldData) *FieldDataWrapper {
 	return &FieldDataWrapper{
 		FieldData: data,
 	}
-}
-
-// GetStringFirstNonEmpty returns the first non-empty string among keys (API alias / evolution).
-func (f *FieldDataWrapper) GetStringFirstNonEmpty(keys ...string) string {
-	for _, k := range keys {
-		if s := f.GetString(k, ""); s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 // OptionalBigIntAny parses every non-empty value among keys (aliases of one field) with utils.ParseUint256, or
@@ -92,6 +83,15 @@ func (f *FieldDataWrapper) MustGetBigIntAny(keys ...string) (*big.Int, error) {
 	return bi, nil
 }
 
+// OptionalString reads a string field with the checkScalar rule: an unset key gives the schema default, or ""
+// when there is none, while null or a boolean is an error instead of "" or "1"/"0".
+func (f *FieldDataWrapper) OptionalString(key string) (string, error) {
+	if err := f.checkScalar(key); err != nil {
+		return "", err
+	}
+	return f.GetString(key, ""), nil
+}
+
 // GetString reads a string field, or defaultValue when unset or not a string.
 func (f *FieldDataWrapper) GetString(key string, defaultValue string) string {
 	valueInterface := f.Get(key)
@@ -114,74 +114,6 @@ func (f *FieldDataWrapper) MustGetString(key string) (string, error) {
 	value, ok := valueInterface.(string)
 	if !ok {
 		return "", f.errorTypeMismatch(key)
-	}
-	return value, nil
-}
-
-// GetStringSlice reads a []string field, or defaultValue when unset or wrong type.
-func (f *FieldDataWrapper) GetStringSlice(key string, defaultValue []string) []string {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return defaultValue
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return defaultValue
-		}
-		value = append(value, str)
-	}
-	return value
-}
-
-// MustGetStringSlice returns a string slice at key or an error when missing or not a string slice.
-func (f *FieldDataWrapper) MustGetStringSlice(key string) ([]string, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return nil, f.errorResolve(key)
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return nil, f.errorTypeMismatch(key)
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return nil, f.errorTypeMismatch(key)
-		}
-		value = append(value, str)
-	}
-	return value, nil
-}
-
-// GetBool reads a bool field, or defaultValue when unset or not a bool.
-func (f *FieldDataWrapper) GetBool(key string, defaultValue bool) bool {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return defaultValue
-	}
-	return value
-}
-
-// MustGetBool returns the bool at key or an error when missing or not a bool.
-func (f *FieldDataWrapper) MustGetBool(key string) (bool, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return false, f.errorResolve(key)
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return false, f.errorTypeMismatch(key)
 	}
 	return value, nil
 }
@@ -230,16 +162,29 @@ func (f *FieldDataWrapper) MustGetUint64(key string) (uint64, error) {
 	return bigInt.Uint64(), nil
 }
 
+// maxExactJSONInteger bounds the JSON numbers checkScalar accepts: every integer below 2^53 survives a float64,
+// and nothing at or above it is guaranteed to.
+const maxExactJSONInteger = 1 << 53
+
 // checkScalar errors when key was sent with a value that is neither a string nor a JSON number, such as null
 // or a boolean. Vault would otherwise turn null into the field's default and true or false into "1" or "0",
 // so a typo in a client would be signed as a real value. A key that was not sent passes.
+//
+// Over the plugin's gRPC transport the SDK decodes request data with plain json.Unmarshal, so a JSON number
+// arrives as float64. It is accepted only as an integer below 2^53: a larger literal such as
+// 1000000000000000001 has already been rounded to a different value, which must not be signed.
 func (f *FieldDataWrapper) checkScalar(key string) error {
 	v, ok := f.Raw[key]
 	if !ok {
 		return nil
 	}
-	switch v.(type) {
+	switch n := v.(type) {
 	case string, json.Number:
+		return nil
+	case float64:
+		if n != math.Trunc(n) || math.Abs(n) >= maxExactJSONInteger {
+			return fmt.Errorf("invalid %s: a JSON number must be an integer below 2^53; send larger values as a string", key)
+		}
 		return nil
 	case nil:
 		return fmt.Errorf("invalid %s: must not be null; omit the field instead", key)

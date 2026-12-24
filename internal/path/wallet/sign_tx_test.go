@@ -19,10 +19,15 @@ package wallet
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/hashicorp/vault/sdk/framework"
 	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/hashicorp/vault/sdk/plugin/pb"
 )
 
 // badSignTxInputs are request fields a sign-tx call must refuse with a 400. Each used to panic the plugin
@@ -58,19 +63,23 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"to bad checksum":           {"to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"},
 	"address_to junk":           {"address_to": "0xZZZZ"},
 	// Vault turns null into the field default and true/false into "1"/"0" before the handler sees them.
-	"to null":         {"to": nil},
-	"address_to null": {"address_to": nil},
-	"nonce null":      {"nonce": nil},
-	"nonce true":      {"nonce": true},
-	"value null":      {"value": nil},
-	"value true":      {"value": true},
-	"chain_id true":   {"chain_id": true},
-	"data null":       {"data": nil},
-	"data false":      {"data": false},
-	"gas_limit true":  {"gas_limit": true},
-	"gas_price false": {"gas_price": false},
-	"max_fee true":    {"max_fee_per_gas": true},
-	"tip null":        {"max_priority_fee_per_gas": nil},
+	"to null":                 {"to": nil},
+	"address_to null":         {"address_to": nil},
+	"nonce null":              {"nonce": nil},
+	"nonce true":              {"nonce": true},
+	"value null":              {"value": nil},
+	"value true":              {"value": true},
+	"chain_id true":           {"chain_id": true},
+	"data null":               {"data": nil},
+	"data false":              {"data": false},
+	"gas_limit true":          {"gas_limit": true},
+	"gas_price false":         {"gas_price": false},
+	"max_fee true":            {"max_fee_per_gas": true},
+	"tip null":                {"max_priority_fee_per_gas": nil},
+	"access_list null":        {"access_list": nil},
+	"access_list true":        {"access_list": true},
+	"access_list string null": {"access_list": "null"},
+	"access_list object":      {"access_list": "{}"},
 }
 
 // signTxFieldData builds FieldData with the path's own schema, so schema defaults such as gas_limit=21000 apply.
@@ -141,5 +150,65 @@ func TestSignTx_rejectsBadInput(t *testing.T) {
 				t.Errorf("%s/%s: resp=%v want a logical error.", ep.name, name, resp)
 			}
 		}
+	}
+}
+
+// TestSignTx_jsonNumbersOverPluginTransport sends JSON numbers the way they reach a running plugin: Vault
+// decodes the HTTP body into json.Number, and the plugin's gRPC layer re-decodes it into float64. Small
+// integers must sign with exactly those values; a value a float64 may have rounded must be refused.
+func TestSignTx_jsonNumbersOverPluginTransport(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := new(logical.InmemStorage)
+	mustPutWalletSeed(ctx, t, s, "wnum", testMnemonic)
+	mustPutDerivedAccount(ctx, t, s, "wnum", "0", testMnemonic)
+
+	overPlugin := func(body string) map[string]interface{} {
+		dec := json.NewDecoder(strings.NewReader(body))
+		dec.UseNumber()
+		data := map[string]interface{}{}
+		if err := dec.Decode(&data); err != nil {
+			t.Fatal(err)
+		}
+		protoReq, err := pb.LogicalRequestToProtoRequest(&logical.Request{Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pluginReq, err := pb.ProtoRequestToLogicalRequest(protoReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pluginReq.Data["wallet_id"], pluginReq.Data["index"] = "wnum", "0"
+		return pluginReq.Data
+	}
+	p := pathWalletSignTxLegacy()
+	sign := func(body string) (*logical.Response, error) {
+		fd := &framework.FieldData{Raw: overPlugin(body), Schema: p.Fields}
+		if err := fd.Validate(); err != nil {
+			t.Fatalf("%s: Vault refused the input before the handler: %v", body, err)
+		}
+		return handleWalletSignTxType0(ctx, &logical.Request{Storage: s}, fd)
+	}
+
+	resp, err := sign(`{"chain_id": 11155111, "nonce": 7, "gas_price": 3, "value": 1000, "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}`)
+	if err != nil || resp == nil || resp.IsError() {
+		t.Fatalf("resp=%v err=%v", resp, err)
+	}
+	raw, err := hexutil.Decode(resp.Data["signed_transaction"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tx ethtypes.Transaction
+	if err := tx.UnmarshalBinary(raw); err != nil {
+		t.Fatal(err)
+	}
+	if tx.ChainId().Int64() != 11155111 || tx.Nonce() != 7 || tx.GasPrice().Int64() != 3 || tx.Value().Int64() != 1000 {
+		t.Fatalf("signed chain_id=%v nonce=%d gas_price=%v value=%v", tx.ChainId(), tx.Nonce(), tx.GasPrice(), tx.Value())
+	}
+
+	resp, err = sign(`{"chain_id": 1, "gas_price": 1, "value": 1000000000000000001}`)
+	if err != nil || resp == nil || !resp.IsError() {
+		t.Fatalf("value rounded by float64: resp=%v err=%v, want a logical error.", resp, err)
 	}
 }
