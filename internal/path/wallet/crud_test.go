@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -484,6 +485,45 @@ func TestHandleWalletImport_invalidMnemonic(t *testing.T) {
 	}
 	if resp == nil {
 		t.Fatal("expected response.")
+	}
+}
+
+// TestHandleWalletImport_normalizesMnemonic verifies a mnemonic pasted with extra whitespace or capitals is stored
+// in normalized form and derives the standard BIP-44 address (the one MetaMask and ethers.js show for these words).
+func TestHandleWalletImport_normalizesMnemonic(t *testing.T) {
+	t.Parallel()
+
+	const wantAddress = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"
+	for name, in := range map[string]string{
+		"trailing newline": testMnemonic + "\n",
+		"double space":     strings.Replace(testMnemonic, " ", "  ", 1),
+		"surrounding tabs": "\t" + testMnemonic + "\t",
+		"capitals":         "Abandon" + strings.TrimPrefix(testMnemonic, "abandon"),
+	} {
+		ctx := context.Background()
+		s := new(logical.InmemStorage)
+		req := &logical.Request{Storage: s}
+
+		resp, err := handleWalletImport(ctx, req, walletFieldData(map[string]interface{}{
+			"wallet_id": "wnorm",
+			"mnemonic":  in,
+		}))
+		if err != nil || resp == nil || resp.IsError() {
+			t.Errorf("%s: import resp=%v err=%v.", name, resp, err)
+			continue
+		}
+		seed, err := ReadWalletSeed(ctx, s, "wnorm")
+		if err != nil || seed == nil {
+			t.Errorf("%s: read seed: %v.", name, err)
+			continue
+		}
+		if seed.Mnemonic != testMnemonic {
+			t.Errorf("%s: stored %q, want the normalized mnemonic.", name, seed.Mnemonic)
+		}
+		address, _, err := model.DeriveEthereumAccount(seed.Mnemonic, 0)
+		if err != nil || address != wantAddress {
+			t.Errorf("%s: index 0 address=%s err=%v, want %s.", name, address, err, wantAddress)
+		}
 	}
 }
 

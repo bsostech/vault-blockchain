@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg"
@@ -33,6 +34,13 @@ import (
 // WalletSeed holds the BIP-39 mnemonic for a wallet; stored at wallets/<wallet_id>/seed.
 type WalletSeed struct {
 	Mnemonic string `json:"mnemonic"`
+}
+
+// NormalizeMnemonic lowercases a mnemonic and joins its words with single spaces, the form standard wallets
+// (MetaMask, ethers.js) derive from. BIP-39 builds the seed from the exact string, so without this a trailing
+// newline or a double space would give a different wallet than the one the words mean.
+func NormalizeMnemonic(mnemonic string) string {
+	return strings.Join(strings.Fields(strings.ToLower(mnemonic)), " ")
 }
 
 // WalletCounter tracks the next auto-increment index for derived accounts; stored at wallets/<wallet_id>/counter.

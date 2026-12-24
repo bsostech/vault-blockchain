@@ -132,6 +132,8 @@ func handleWalletImport(ctx context.Context, req *logical.Request, data *framewo
 	if err != nil {
 		return logical.ErrorResponse("%s", err.Error()), nil
 	}
+	// Store the normalized form so the wallet derives the same addresses as other BIP-39 wallets.
+	mnemonic = model.NormalizeMnemonic(mnemonic)
 	if !bip39.IsMnemonicValid(mnemonic) {
 		return logical.ErrorResponse("invalid mnemonic"), nil
 	}
