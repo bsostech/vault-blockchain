@@ -41,21 +41,6 @@ func fieldDataForTest(t *testing.T, raw map[string]interface{}, schemaKeys ...st
 	return NewFieldDataWrapper(&framework.FieldData{Raw: raw, Schema: schema})
 }
 
-// TestGetStringFirstNonEmpty verifies GetStringFirstNonEmpty skips empty strings and handles all-missing keys.
-func TestGetStringFirstNonEmpty(t *testing.T) {
-	t.Parallel()
-	w := fieldDataForTest(t, map[string]interface{}{
-		"a": "",
-		"b": "ok",
-	}, "a", "b", "missing", "x")
-	if got := w.GetStringFirstNonEmpty("a", "b"); got != "ok" {
-		t.Fatalf("got %q", got)
-	}
-	if got := w.GetStringFirstNonEmpty("missing", "x"); got != "" {
-		t.Fatalf("got %q want empty", got)
-	}
-}
-
 // TestOptionalBigIntAny verifies OptionalBigIntAny accepts any non-empty alias, falls back to the default only
 // when every alias is empty, and errors instead of falling back when a value is invalid or two aliases disagree.
 func TestOptionalBigIntAny(t *testing.T) {

@@ -39,16 +39,6 @@ func NewFieldDataWrapper(data *framework.FieldData) *FieldDataWrapper {
 	}
 }
 
-// GetStringFirstNonEmpty returns the first non-empty string among keys (API alias / evolution).
-func (f *FieldDataWrapper) GetStringFirstNonEmpty(keys ...string) string {
-	for _, k := range keys {
-		if s := f.GetString(k, ""); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 // OptionalBigIntAny parses every non-empty value among keys (aliases of one field) with utils.ParseUint256, or
 // returns defaultVal when every key is empty. A value that is present but invalid is an error, never replaced
 // by defaultVal, and so are two aliases whose values differ.
@@ -123,74 +113,6 @@ func (f *FieldDataWrapper) MustGetString(key string) (string, error) {
 	value, ok := valueInterface.(string)
 	if !ok {
 		return "", f.errorTypeMismatch(key)
-	}
-	return value, nil
-}
-
-// GetStringSlice reads a []string field, or defaultValue when unset or wrong type.
-func (f *FieldDataWrapper) GetStringSlice(key string, defaultValue []string) []string {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return defaultValue
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return defaultValue
-		}
-		value = append(value, str)
-	}
-	return value
-}
-
-// MustGetStringSlice returns a string slice at key or an error when missing or not a string slice.
-func (f *FieldDataWrapper) MustGetStringSlice(key string) ([]string, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return nil, f.errorResolve(key)
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return nil, f.errorTypeMismatch(key)
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return nil, f.errorTypeMismatch(key)
-		}
-		value = append(value, str)
-	}
-	return value, nil
-}
-
-// GetBool reads a bool field, or defaultValue when unset or not a bool.
-func (f *FieldDataWrapper) GetBool(key string, defaultValue bool) bool {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return defaultValue
-	}
-	return value
-}
-
-// MustGetBool returns the bool at key or an error when missing or not a bool.
-func (f *FieldDataWrapper) MustGetBool(key string) (bool, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return false, f.errorResolve(key)
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return false, f.errorTypeMismatch(key)
 	}
 	return value, nil
 }
