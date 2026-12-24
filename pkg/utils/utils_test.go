@@ -91,11 +91,11 @@ func TestParseUint256(t *testing.T) {
 	t.Parallel()
 	maxU256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
 	for in, want := range map[string]*big.Int{
-		"0":    big.NewInt(0),
-		"100":  big.NewInt(100),
-		" 7 ":  big.NewInt(7),
-		"0xff": big.NewInt(255),
-		"0XFF": big.NewInt(255),
+		"0":              big.NewInt(0),
+		"100":            big.NewInt(100),
+		" 7 ":            big.NewInt(7),
+		"0xff":           big.NewInt(255),
+		"0XFF":           big.NewInt(255),
 		maxU256.String(): maxU256,
 	} {
 		got, err := ParseUint256(in)
@@ -104,7 +104,7 @@ func TestParseUint256(t *testing.T) {
 		}
 	}
 	tooWide := new(big.Int).Lsh(big.NewInt(1), 256).String()
-	for _, in := range []string{"", "   ", "not-a-number", "12abc", "1a", "1.5", "1e18", "-5", "-0", "0x", "0xzz", tooWide} {
+	for _, in := range []string{"", "   ", "not-a-number", "12abc", "1a", "1.5", "1e18", "-5", "-0", "+5", "0x", "0xzz", "0x-1", "0X-1", "0x-0", "0x+5", "1_000", "0x_ff", "1 000", tooWide} {
 		got, err := ParseUint256(in)
 		if !errors.Is(err, ErrInvalidUint256) || got != nil {
 			t.Errorf("ParseUint256(%q) = %v, %v; want ErrInvalidUint256.", in, got, err)

@@ -39,6 +39,8 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"value decimal":      {"value": "1.5"},
 	"value exponent":     {"value": "1e18"},
 	"value negative":     {"value": "-1"},
+	"value hex negative": {"value": "0x-1"},
+	"chain_id hex sign":  {"chain_id": "0x-1"},
 	"amount junk":        {"amount": "abc"},
 	"gas_price exponent": {"gas_price": "1e9"},
 	"max_fee junk":       {"max_fee_per_gas": "2x"},

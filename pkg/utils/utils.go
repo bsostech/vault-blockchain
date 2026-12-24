@@ -47,19 +47,35 @@ func ZeroKey(k *ecdsa.PrivateKey) {
 var ErrInvalidUint256 = errors.New("must be a non-negative integer of at most 256 bits, in decimal or 0x-prefixed hex")
 
 // ParseUint256 parses a non-negative integer of at most 256 bits, written in decimal or as 0x-prefixed hex,
-// ignoring surrounding whitespace. Empty input, junk, negative numbers, and values wider than 256 bits
-// return ErrInvalidUint256.
+// ignoring surrounding whitespace. Empty input, signs, junk, and values wider than 256 bits return
+// ErrInvalidUint256.
 func ParseUint256(input string) (*big.Int, error) {
 	s := strings.TrimSpace(input)
-	// Reject a sign outright: "-0" would otherwise parse as zero.
-	if s == "" || s[0] == '-' {
+	digits, isDigit := s, isDecimalDigit
+	if len(s) >= 2 && (s[:2] == "0x" || s[:2] == "0X") {
+		digits, isDigit = s[2:], isHexDigit
+	}
+	// Check every character before parsing: big.Int.SetString accepts a sign, so "-1", "+5", and even "0x-1"
+	// would otherwise parse.
+	if digits == "" {
 		return nil, ErrInvalidUint256
 	}
+	for i := 0; i < len(digits); i++ {
+		if !isDigit(digits[i]) {
+			return nil, ErrInvalidUint256
+		}
+	}
 	v, ok := math.ParseBig256(s)
-	if !ok {
+	if !ok || v.Sign() < 0 {
 		return nil, ErrInvalidUint256
 	}
 	return v, nil
+}
+
+func isDecimalDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+func isHexDigit(c byte) bool {
+	return isDecimalDigit(c) || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
 // ZeroBytes overwrites b with zeros. Use it to clear sensitive buffers (for example DER-encoded keys) after use.

@@ -40,7 +40,7 @@ type TxCommonFields struct {
 	To *common.Address
 }
 
-// errChainIDZero is returned for chain_id 0, which no network uses and which EIP-155 does not protect against replay.
+// errChainIDZero is returned for chain_id 0 (or below, should a parser ever let a sign through), which no network uses and which EIP-155 does not protect against replay.
 var errChainIDZero = errors.New("invalid chain_id: must be greater than 0")
 
 // TxCommonFields parses and validates chain_id (alias chainID), nonce, gas_limit, value (alias amount), data,
@@ -54,7 +54,7 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	if err != nil {
 		return nil, err
 	}
-	if chainID.Sign() == 0 {
+	if chainID.Sign() <= 0 {
 		return nil, errChainIDZero
 	}
 	gasLimit, err := f.MustGetUint64("gas_limit")
