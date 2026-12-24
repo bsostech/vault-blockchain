@@ -18,6 +18,7 @@
 package model
 
 import (
+	"encoding/json"
 	"math/big"
 	"strings"
 	"testing"
@@ -65,6 +66,19 @@ func TestTxCommonFields_valid(t *testing.T) {
 		t.Fatalf("defaults: nonce=%d value=%v data=%x to=%v", tx.Nonce, tx.Value, tx.Data, tx.To)
 	}
 
+	// Numbers sent as JSON numbers (json.Number over the HTTP API) are accepted like strings.
+	tx, err = txFieldsForTest(t, map[string]interface{}{
+		"chain_id": json.Number("5"),
+		"nonce":    json.Number("3"),
+		"value":    json.Number("1000000000000000000"),
+	}).TxCommonFields()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tx.ChainID.Int64() != 5 || tx.Nonce != 3 || tx.Value.String() != "1000000000000000000" {
+		t.Fatalf("json numbers: chain_id=%v nonce=%d value=%v", tx.ChainID, tx.Nonce, tx.Value)
+	}
+
 	// Both aliases of a field may be sent when they agree, even if written differently.
 	tx, err = txFieldsForTest(t, map[string]interface{}{
 		"chain_id":   "1",
@@ -92,6 +106,10 @@ func TestTxCommonFields_rejects(t *testing.T) {
 		wantMsg string
 	}{
 		"chain_id missing":     {map[string]interface{}{}, "missing value"},
+		"chain_id bool":        {map[string]interface{}{"chain_id": true}, "invalid chain_id: must be a string or a number"},
+		"nonce null":           {map[string]interface{}{"chain_id": "1", "nonce": nil}, "invalid nonce: must not be null"},
+		"to null":              {map[string]interface{}{"chain_id": "1", "to": nil}, "invalid to: must not be null"},
+		"value bool":           {map[string]interface{}{"chain_id": "1", "value": true}, "invalid value: must be a string or a number"},
 		"chain_id junk":        {map[string]interface{}{"chain_id": "1a"}, "invalid chain_id"},
 		"chain_id zero":        {map[string]interface{}{"chain_id": "0"}, "invalid chain_id"},
 		"chain_id negative":    {map[string]interface{}{"chain_id": "-1"}, "invalid chain_id"},

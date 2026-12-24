@@ -69,6 +69,9 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := f.checkScalar("data"); err != nil {
+		return nil, err
+	}
 	var data []byte
 	if dataStr := f.GetString("data", ""); strings.TrimSpace(dataStr) != "" {
 		data, err = hexutil.Decode(dataStr)
@@ -97,6 +100,9 @@ func (f *FieldDataWrapper) optionalAddressAny(keys ...string) (*common.Address, 
 	var got *common.Address
 	var gotKey string
 	for _, k := range keys {
+		if err := f.checkScalar(k); err != nil {
+			return nil, err
+		}
 		s := f.GetString(k, "")
 		if s == "" {
 			continue

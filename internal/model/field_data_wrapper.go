@@ -18,6 +18,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 
@@ -55,6 +56,9 @@ func (f *FieldDataWrapper) OptionalBigIntAny(defaultVal *big.Int, keys ...string
 	var got *big.Int
 	var gotKey string
 	for _, k := range keys {
+		if err := f.checkScalar(k); err != nil {
+			return nil, err
+		}
 		s := f.GetString(k, "")
 		if s == "" {
 			continue
@@ -184,6 +188,9 @@ func (f *FieldDataWrapper) MustGetBool(key string) (bool, error) {
 
 // MustGetBigInt parses a required string field with utils.ParseUint256.
 func (f *FieldDataWrapper) MustGetBigInt(key string) (*big.Int, error) {
+	if err := f.checkScalar(key); err != nil {
+		return nil, err
+	}
 	valueInterface := f.Get(key)
 	if valueInterface == nil {
 		return nil, f.errorResolve(key)
@@ -202,6 +209,9 @@ func (f *FieldDataWrapper) MustGetBigInt(key string) (*big.Int, error) {
 // OptionalUint64 parses a string field into uint64, or returns defaultValue when it is unset or empty.
 // A value that is present but invalid or wider than 64 bits is an error, never replaced by defaultValue.
 func (f *FieldDataWrapper) OptionalUint64(key string, defaultValue uint64) (uint64, error) {
+	if err := f.checkScalar(key); err != nil {
+		return 0, err
+	}
 	if f.GetString(key, "") == "" {
 		return defaultValue, nil
 	}
@@ -218,6 +228,24 @@ func (f *FieldDataWrapper) MustGetUint64(key string) (uint64, error) {
 		return 0, fmt.Errorf("invalid %s: must fit in 64 bits", key)
 	}
 	return bigInt.Uint64(), nil
+}
+
+// checkScalar errors when key was sent with a value that is neither a string nor a JSON number, such as null
+// or a boolean. Vault would otherwise turn null into the field's default and true or false into "1" or "0",
+// so a typo in a client would be signed as a real value. A key that was not sent passes.
+func (f *FieldDataWrapper) checkScalar(key string) error {
+	v, ok := f.Raw[key]
+	if !ok {
+		return nil
+	}
+	switch v.(type) {
+	case string, json.Number:
+		return nil
+	case nil:
+		return fmt.Errorf("invalid %s: must not be null; omit the field instead", key)
+	default:
+		return fmt.Errorf("invalid %s: must be a string or a number, got %T", key, v)
+	}
 }
 
 // errorResolve returns a missing-field error for MustGet* helpers.
