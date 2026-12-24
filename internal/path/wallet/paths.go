@@ -459,7 +459,11 @@ func signEIP1559Tx(
 	if feeCap.Cmp(tip) < 0 {
 		return logical.ErrorResponse("max_fee_per_gas must be >= max_priority_fee_per_gas"), nil
 	}
-	al, err := ethutil.ParseAccessListJSON(wrapper.GetString("access_list", ""))
+	alJSON, err := wrapper.OptionalString("access_list", "")
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	al, err := ethutil.ParseAccessListJSON(alJSON)
 	if err != nil {
 		return logical.ErrorResponse("%s", err.Error()), nil
 	}
