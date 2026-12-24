@@ -103,7 +103,7 @@ No parameters.
 ##### `POST blockchain/wallets/:wallet_id/import`
 
 * `wallet_id` `(string: <required>)` - Logical wallet identifier in the path.
-* `mnemonic` `(string: <required>)` - BIP-39 mnemonic phrase.
+* `mnemonic` `(string: <required>)` - BIP-39 mnemonic phrase (English wordlist). It is lowercased and its words are joined with single spaces before it is validated and stored, so a phrase pasted with a trailing newline, extra spaces, or capitals gives the same addresses as MetaMask or ethers.js.
 
 **Response:** `{ "wallet_id": "alice" }`
 

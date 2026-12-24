@@ -161,3 +161,19 @@ func TestDerivePrivateKeyFromSeed_knownVector(t *testing.T) {
 		t.Fatalf("address=%s want %s", got, wantAddr)
 	}
 }
+
+// TestNormalizeMnemonic verifies case and whitespace variants collapse to the lowercase single-space form.
+func TestNormalizeMnemonic(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{
+		testMnemonicHD,
+		testMnemonicHD + "\n",
+		"  " + testMnemonicHD + "  ",
+		"abandon  abandon\tabandon abandon abandon abandon abandon abandon abandon abandon abandon\r\nabout",
+		"Abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon ABOUT",
+	} {
+		if got := NormalizeMnemonic(in); got != testMnemonicHD {
+			t.Errorf("NormalizeMnemonic(%q) = %q, want %q.", in, got, testMnemonicHD)
+		}
+	}
+}
