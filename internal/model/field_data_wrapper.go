@@ -83,13 +83,13 @@ func (f *FieldDataWrapper) MustGetBigIntAny(keys ...string) (*big.Int, error) {
 	return bi, nil
 }
 
-// OptionalString is GetString with the checkScalar rule: an unset key gives defaultValue, but null or a
-// boolean is an error instead of the default or "1"/"0".
-func (f *FieldDataWrapper) OptionalString(key string, defaultValue string) (string, error) {
+// OptionalString reads a string field with the checkScalar rule: an unset key gives the schema default, or ""
+// when there is none, while null or a boolean is an error instead of "" or "1"/"0".
+func (f *FieldDataWrapper) OptionalString(key string) (string, error) {
 	if err := f.checkScalar(key); err != nil {
 		return "", err
 	}
-	return f.GetString(key, defaultValue), nil
+	return f.GetString(key, ""), nil
 }
 
 // GetString reads a string field, or defaultValue when unset or not a string.

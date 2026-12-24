@@ -182,15 +182,26 @@ func TestNormalizeMnemonic(t *testing.T) {
 }
 
 // TestNormalizeMnemonic_compatibilityCharacters verifies NFKD turns ligatures, as copied from a PDF, back into
-// wordlist words, giving the same string, and so the same seed, as the ASCII form.
+// wordlist words: the phrase validates and derives the address ethers.js 6.16 derives from either form.
 func TestNormalizeMnemonic_compatibilityCharacters(t *testing.T) {
 	t.Parallel()
-	const ascii = "fiscal office stuff buffalo coffee affair differ traffic giraffe sniff afford effort"
-	ligature := strings.NewReplacer("ffi", "\uFB03", "ff", "\uFB00", "fi", "\uFB01").Replace(ascii)
-	if ligature == ascii {
-		t.Fatal("sanity: expected ligatures in the test input.")
+	const (
+		ascii       = "embark toddler office first neglect track people flower trim ketchup sort brush"
+		wantAddress = "0x09235e9bE963a1c28A38D286BeA61497713F331d"
+	)
+	ligature := strings.NewReplacer("ffi", "\uFB03", "fi", "\uFB01", "fl", "\uFB02").Replace(ascii)
+	if ligature == ascii || !bip39.IsMnemonicValid(ascii) {
+		t.Fatal("sanity: expected a valid phrase with ligatures in the test input.")
 	}
-	if got := NormalizeMnemonic(ligature); got != ascii {
+	if bip39.IsMnemonicValid(ligature) {
+		t.Fatal("sanity: expected go-bip39 to refuse the ligature form on its own.")
+	}
+	got := NormalizeMnemonic(ligature)
+	if got != ascii {
 		t.Fatalf("NormalizeMnemonic(%q) = %q, want %q.", ligature, got, ascii)
+	}
+	address, _, err := DeriveEthereumAccount(got, 0)
+	if err != nil || address != wantAddress {
+		t.Fatalf("index 0 address=%s err=%v, want %s.", address, err, wantAddress)
 	}
 }
