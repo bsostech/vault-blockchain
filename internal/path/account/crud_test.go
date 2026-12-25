@@ -419,6 +419,7 @@ func TestHandleSingleKeySignTxEIP1559_smoke(t *testing.T) {
 	resp, err := handleSingleKeySignTxEIP1559(ctx, req, fieldData(map[string]interface{}{
 		"name":                     "a5",
 		"chain_id":                 "1",
+		"to":                       "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
 		"gas_limit":                "21000",
 		"max_fee_per_gas":          "2",
 		"max_priority_fee_per_gas": "1",

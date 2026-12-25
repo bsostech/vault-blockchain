@@ -57,6 +57,11 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"to 21 bytes":               {"to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8ff"},
 	"to bad checksum":           {"to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"},
 	"address_to junk":           {"address_to": "0xZZZZ"},
+	"to empty":                  {"to": ""},
+	"address_to empty, to set":  {"address_to": ""},
+	"address_to empty alone":    {"to": omitted{}, "address_to": ""},
+	"creation without data":     {"to": omitted{}},
+	"creation with data 0x":     {"to": omitted{}, "data": "0x"},
 	// Vault turns null into the field default and true/false into "1"/"0" before the handler sees them.
 	"to null":                 {"to": nil},
 	"address_to null":         {"address_to": nil},
@@ -76,6 +81,9 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"access_list string null": {"access_list": "null"},
 	"access_list object":      {"access_list": "{}"},
 }
+
+// omitted, as a badSignTxInputs value, removes that field from the base request.
+type omitted struct{}
 
 // signTxFieldData builds FieldData with the path's own schema, so schema defaults such as gas_limit=21000 apply.
 func signTxFieldData(p *framework.Path, raw map[string]interface{}) *framework.FieldData {
@@ -126,6 +134,10 @@ func TestSignTx_rejectsBadInput(t *testing.T) {
 				"max_priority_fee_per_gas": "1",
 			}
 			for k, v := range override {
+				if _, ok := v.(omitted); ok {
+					delete(raw, k)
+					continue
+				}
 				raw[k] = v
 			}
 			resp, err := func() (resp *logical.Response, err error) {

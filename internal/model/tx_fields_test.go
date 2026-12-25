@@ -58,11 +58,12 @@ func TestTxCommonFields_valid(t *testing.T) {
 		t.Fatalf("to=%v", tx.To)
 	}
 
-	tx, err = txFieldsForTest(t, map[string]interface{}{"chain_id": "1"}).TxCommonFields()
+	// Omitting to with data is contract creation; omitted nonce and value default to 0.
+	tx, err = txFieldsForTest(t, map[string]interface{}{"chain_id": "1", "data": "0x6080"}).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tx.Nonce != 0 || tx.Value.Sign() != 0 || tx.Data != nil || tx.To != nil {
+	if tx.Nonce != 0 || tx.Value.Sign() != 0 || len(tx.Data) != 2 || tx.To != nil {
 		t.Fatalf("defaults: nonce=%d value=%v data=%x to=%v", tx.Nonce, tx.Value, tx.Data, tx.To)
 	}
 
@@ -71,6 +72,7 @@ func TestTxCommonFields_valid(t *testing.T) {
 		"chain_id": json.Number("5"),
 		"nonce":    json.Number("3"),
 		"value":    json.Number("1000000000000000000"),
+		"to":       "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
 	}).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
@@ -105,35 +107,42 @@ func TestTxCommonFields_rejects(t *testing.T) {
 		raw     map[string]interface{}
 		wantMsg string
 	}{
-		"chain_id missing":     {map[string]interface{}{}, "missing value"},
-		"chain_id bool":        {map[string]interface{}{"chain_id": true}, "invalid chain_id: must be a string or a number"},
-		"nonce null":           {map[string]interface{}{"chain_id": "1", "nonce": nil}, "invalid nonce: must not be null"},
-		"to null":              {map[string]interface{}{"chain_id": "1", "to": nil}, "invalid to: must not be null"},
-		"value bool":           {map[string]interface{}{"chain_id": "1", "value": true}, "invalid value: must be a string or a number"},
-		"chain_id junk":        {map[string]interface{}{"chain_id": "1a"}, "invalid chain_id"},
-		"chain_id zero":        {map[string]interface{}{"chain_id": "0"}, "invalid chain_id"},
-		"chain_id negative":    {map[string]interface{}{"chain_id": "-1"}, "invalid chain_id"},
-		"nonce junk":           {map[string]interface{}{"chain_id": "1", "nonce": "5x"}, "invalid nonce"},
-		"nonce no digits":      {map[string]interface{}{"chain_id": "1", "nonce": "abc"}, "invalid nonce"},
-		"nonce overflow":       {map[string]interface{}{"chain_id": "1", "nonce": "18446744073709551616"}, "invalid nonce"},
-		"gas_limit junk":       {map[string]interface{}{"chain_id": "1", "gas_limit": "21000abc"}, "invalid gas_limit"},
-		"gas_limit overflow":   {map[string]interface{}{"chain_id": "1", "gas_limit": "18446744073709551617"}, "invalid gas_limit"},
-		"value decimal point":  {map[string]interface{}{"chain_id": "1", "value": "1.5"}, "invalid value"},
-		"value exponent":       {map[string]interface{}{"chain_id": "1", "value": "1e18"}, "invalid value"},
-		"value no digits":      {map[string]interface{}{"chain_id": "1", "value": "abc"}, "invalid value"},
-		"amount negative":      {map[string]interface{}{"chain_id": "1", "amount": "-5"}, "invalid amount"},
-		"data bad hex":         {map[string]interface{}{"chain_id": "1", "data": "0xzz"}, "invalid data hex"},
-		"to junk":              {map[string]interface{}{"chain_id": "1", "to": "0xZZZZ"}, "invalid to"},
-		"to short":             {map[string]interface{}{"chain_id": "1", "to": "0x1234"}, "invalid to"},
-		"to 21 bytes":          {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8ff"}, "invalid to"},
-		"to whitespace":        {map[string]interface{}{"chain_id": "1", "to": "   "}, "invalid to"},
-		"address_to checksum":  {map[string]interface{}{"chain_id": "1", "address_to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"}, "invalid address_to"},
-		"chainID conflicts":    {map[string]interface{}{"chain_id": "1", "chainID": "5"}, "conflicting values for chain_id and chainID"},
-		"chainID junk":         {map[string]interface{}{"chain_id": "1", "chainID": "abc"}, "invalid chainID"},
-		"amount junk":          {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "1e18"}, "invalid amount"},
-		"amount conflicts":     {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "6"}, "conflicting values for value and amount"},
-		"address_to junk":      {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0xZZ"}, "invalid address_to"},
-		"address_to conflicts": {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0x000000000000000000000000000000000000dEaD"}, "conflicting values for to and address_to"},
+		"chain_id missing":         {map[string]interface{}{}, "missing value"},
+		"chain_id bool":            {map[string]interface{}{"chain_id": true}, "invalid chain_id: must be a string or a number"},
+		"nonce null":               {map[string]interface{}{"chain_id": "1", "nonce": nil}, "invalid nonce: must not be null"},
+		"to null":                  {map[string]interface{}{"chain_id": "1", "to": nil}, "invalid to: must not be null"},
+		"value bool":               {map[string]interface{}{"chain_id": "1", "value": true}, "invalid value: must be a string or a number"},
+		"chain_id junk":            {map[string]interface{}{"chain_id": "1a"}, "invalid chain_id"},
+		"chain_id zero":            {map[string]interface{}{"chain_id": "0"}, "invalid chain_id"},
+		"chain_id negative":        {map[string]interface{}{"chain_id": "-1"}, "invalid chain_id"},
+		"nonce junk":               {map[string]interface{}{"chain_id": "1", "nonce": "5x"}, "invalid nonce"},
+		"nonce no digits":          {map[string]interface{}{"chain_id": "1", "nonce": "abc"}, "invalid nonce"},
+		"nonce overflow":           {map[string]interface{}{"chain_id": "1", "nonce": "18446744073709551616"}, "invalid nonce"},
+		"gas_limit junk":           {map[string]interface{}{"chain_id": "1", "gas_limit": "21000abc"}, "invalid gas_limit"},
+		"gas_limit overflow":       {map[string]interface{}{"chain_id": "1", "gas_limit": "18446744073709551617"}, "invalid gas_limit"},
+		"value decimal point":      {map[string]interface{}{"chain_id": "1", "value": "1.5"}, "invalid value"},
+		"value exponent":           {map[string]interface{}{"chain_id": "1", "value": "1e18"}, "invalid value"},
+		"value no digits":          {map[string]interface{}{"chain_id": "1", "value": "abc"}, "invalid value"},
+		"amount negative":          {map[string]interface{}{"chain_id": "1", "amount": "-5"}, "invalid amount"},
+		"data bad hex":             {map[string]interface{}{"chain_id": "1", "data": "0xzz"}, "invalid data hex"},
+		"to junk":                  {map[string]interface{}{"chain_id": "1", "to": "0xZZZZ"}, "invalid to"},
+		"to short":                 {map[string]interface{}{"chain_id": "1", "to": "0x1234"}, "invalid to"},
+		"to 21 bytes":              {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8ff"}, "invalid to"},
+		"to whitespace":            {map[string]interface{}{"chain_id": "1", "to": "   "}, "invalid to"},
+		"address_to checksum":      {map[string]interface{}{"chain_id": "1", "address_to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"}, "invalid address_to"},
+		"chainID conflicts":        {map[string]interface{}{"chain_id": "1", "chainID": "5"}, "conflicting values for chain_id and chainID"},
+		"chainID junk":             {map[string]interface{}{"chain_id": "1", "chainID": "abc"}, "invalid chainID"},
+		"amount junk":              {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "1e18"}, "invalid amount"},
+		"amount conflicts":         {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "6"}, "conflicting values for value and amount"},
+		"address_to junk":          {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0xZZ"}, "invalid address_to"},
+		"to empty":                 {map[string]interface{}{"chain_id": "1", "to": "", "data": "0x6080"}, "invalid to: must not be empty"},
+		"address_to empty":         {map[string]interface{}{"chain_id": "1", "address_to": "", "data": "0x6080"}, "invalid address_to: must not be empty"},
+		"address_to empty, to set": {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": ""}, "invalid address_to: must not be empty"},
+		"to empty, alias set":      {map[string]interface{}{"chain_id": "1", "to": "", "address_to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}, "invalid to: must not be empty"},
+		"creation no data":         {map[string]interface{}{"chain_id": "1", "value": "1"}, "contract creation without data"},
+		"creation data 0x":         {map[string]interface{}{"chain_id": "1", "data": "0x"}, "contract creation without data"},
+		"creation data blank":      {map[string]interface{}{"chain_id": "1", "data": "  "}, "contract creation without data"},
+		"address_to conflicts":     {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0x000000000000000000000000000000000000dEaD"}, "conflicting values for to and address_to"},
 	} {
 		tx, err := txFieldsForTest(t, tc.raw).TxCommonFields()
 		if err == nil || tx != nil {
@@ -160,7 +169,7 @@ func TestTxCommonFields_pluginJSONNumbers(t *testing.T) {
 		return raw
 	}
 
-	tx, err := txFieldsForTest(t, decode(`{"chain_id": 11155111, "nonce": 3, "gas_limit": 50000, "value": 9007199254740991}`)).TxCommonFields()
+	tx, err := txFieldsForTest(t, decode(`{"chain_id": 11155111, "nonce": 3, "gas_limit": 50000, "value": 9007199254740991, "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}`)).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
 	}

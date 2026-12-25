@@ -198,11 +198,11 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 * `index` `(string: <required>)` - BIP-44 address index in the path.
 * `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
 * `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
-* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
 * `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
 * `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
 * `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
 ##### `POST blockchain/wallets/:wallet_id/accounts/:index/sign-tx/eip1559`
 
@@ -210,15 +210,15 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 * `index` `(string: <required>)` - BIP-44 address index in the path.
 * `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
 * `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
-* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
 * `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
 * `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
 * `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
 * `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
-Every number is a non-negative integer, in decimal or as 0x-prefixed hex, and must fit the field: 256 bits for amounts and fees, 64 bits for `nonce` and `gas_limit`. A field that is present but malformed, such as `1.5`, `1e18`, `-1`, or `21000abc`, or a `to` that is not a valid address, is refused with HTTP 400 and nothing is signed. It is never replaced by a default or by the zero address. A field and its alias, such as `value` and `amount` or `to` and `address_to`, may both be sent only if both are valid and they agree; otherwise the request is refused. Each field must be a string or a JSON number, and a JSON number must be an integer below 2^53 (`9007199254740992`); send larger values, which most wei amounts are, as a string, since a JSON number that large may already have been rounded. `null` or `true`/`false` is refused rather than read as omitted, `1`, or `0`, so leave a field out to get its default (and leave `to` out for contract creation).
+Every number is a non-negative integer, in decimal or as 0x-prefixed hex, and must fit the field: 256 bits for amounts and fees, 64 bits for `nonce` and `gas_limit`. A field that is present but malformed, such as `1.5`, `1e18`, `-1`, or `21000abc`, or a `to` that is not a valid address, is refused with HTTP 400 and nothing is signed. It is never replaced by a default or by the zero address. A field and its alias, such as `value` and `amount` or `to` and `address_to`, may both be sent only if both are valid and they agree; otherwise the request is refused. Each field must be a string or a JSON number, and a JSON number must be an integer below 2^53 (`9007199254740992`); send larger values, which most wei amounts are, as a string, since a JSON number that large may already have been rounded. `null` or `true`/`false` is refused rather than read as omitted, `1`, or `0`, so leave a field out to get its default (and leave `to` out for contract creation). `"to": ""` is refused for the same reason, and so is a transaction with neither `to` nor `data`: it would deploy a contract with no code, and any `value` sent with it could never be moved again.
 
 ### Wallet Sign Data
 
@@ -357,24 +357,24 @@ No parameters.
 * `name` `(string: <required>)` - Logical account name in the path.
 * `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
 * `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
-* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
 * `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
 * `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
 * `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
 ##### `POST blockchain/accounts/:name/sign-tx/eip1559`
 
 * `name` `(string: <required>)` - Logical account name in the path.
 * `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
 * `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
-* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
 * `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
 * `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
 * `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
 * `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
 Numbers and `to` are validated as for [wallet sign-tx](#wallet-sign-transaction): malformed input is refused with HTTP 400 and nothing is signed.
 

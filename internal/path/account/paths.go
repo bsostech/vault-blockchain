@@ -443,7 +443,7 @@ func singleKeySignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -464,7 +464,7 @@ func singleKeySignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"gas_price": {
 			Type:        framework.TypeString,
@@ -527,7 +527,7 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -548,7 +548,7 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"max_fee_per_gas": {
 			Type:        framework.TypeString,

@@ -36,19 +36,28 @@ type TxCommonFields struct {
 	GasLimit uint64
 	Value    *big.Int
 	Data     []byte
-	// To is nil for contract creation, which is what omitting to and address_to means.
+	// To is nil for contract creation, which is what omitting to and address_to means. Data then holds
+	// the contract bytecode and is never empty.
 	To *common.Address
 }
 
 // errChainIDNotPositive rejects chain_id 0, which no network uses and EIP-155 cannot protect from replay.
 var errChainIDNotPositive = errors.New("invalid chain_id: must be greater than 0")
 
+// errContractCreationWithoutData rejects a transaction with neither a recipient nor data. It would deploy a
+// contract with no code, and any value sent with it could never be moved again. go-ethereum's
+// eth_sendTransaction refuses the same request.
+var errContractCreationWithoutData = errors.New("contract creation without data: set to for a transfer or a call, or data to the contract bytecode")
+
 // TxCommonFields parses and validates chain_id (alias chainID), nonce, gas_limit, value (alias amount), data,
 // and to (alias address_to). Every error describes bad input and belongs in a 400 response.
 //
 // A field that is present must be valid: a malformed number is an error instead of a panic or a silent 0, and
 // a malformed address is an error instead of the zero address. Omitting nonce means 0, omitting value means 0,
-// and omitting to means contract creation.
+// and omitting to means contract creation, which then requires data. An empty to is an error, not contract
+// creation, since it more likely comes from a client that failed to fill in the recipient. Only to and its
+// alias treat a sent "" as an error: for the other fields "" still means omitted, because a wrong default
+// there cannot send value to a contract nobody controls.
 func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	chainID, err := f.MustGetBigIntAny("chain_id", "chainID")
 	if err != nil {
@@ -83,6 +92,9 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	if err != nil {
 		return nil, err
 	}
+	if to == nil && len(data) == 0 {
+		return nil, errContractCreationWithoutData
+	}
 	return &TxCommonFields{
 		ChainID:  chainID,
 		Nonce:    nonce,
@@ -93,9 +105,9 @@ func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	}, nil
 }
 
-// optionalAddressAny parses every non-empty value among keys (aliases of one address field) with
-// ethutil.ParseAddress. It returns nil when every key is empty, and an error when a value is invalid or two
-// aliases name different addresses.
+// optionalAddressAny parses every value among keys (aliases of one address field) with ethutil.ParseAddress.
+// It returns nil when every key is omitted, and an error when a value is empty or invalid or two aliases name
+// different addresses.
 func (f *FieldDataWrapper) optionalAddressAny(keys ...string) (*common.Address, error) {
 	var got *common.Address
 	var gotKey string
@@ -103,9 +115,12 @@ func (f *FieldDataWrapper) optionalAddressAny(keys ...string) (*common.Address, 
 		if err := f.checkScalar(k); err != nil {
 			return nil, err
 		}
+		if _, sent := f.Raw[k]; !sent {
+			continue
+		}
 		s := f.GetString(k, "")
 		if s == "" {
-			continue
+			return nil, fmt.Errorf("invalid %s: must not be empty; omit the field instead", k)
 		}
 		addr, err := ethutil.ParseAddress(s)
 		if err != nil {
