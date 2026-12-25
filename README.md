@@ -23,7 +23,7 @@ make build-local
 ## HCL Policies
 
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
-The master token is used only to register accounts; it cannot read credentials. Each user token is bound to a Vault identity, so it can only operate keys under that identity.
+Each user token is bound to a Vault identity, so it can only operate keys under that identity.
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
@@ -71,6 +71,42 @@ path "blockchain/accounts/{{identity.entity.name}}/*" {
     capabilities = [ "create", "read", "update", "list" ]
 }
 ```
+
+The policies in `configs/` are examples; adjust them to your deployment. The master token registers users, so we recommend limiting it to what registration needs:
+
+```hcl
+path "auth/userpass/users/*" {
+    capabilities = [ "create" ]
+    allowed_parameters = {
+        "*"              = []
+        "token_policies" = ["blockchain_user"]
+        "policies"       = ["blockchain_user"]
+    }
+}
+
+path "identity/entity-alias" {
+    capabilities = [ "read", "update" ]
+    denied_parameters = {
+        "id" = []
+    }
+}
+
+path "identity/entity" {
+    capabilities = [ "read", "update" ]
+    allowed_parameters = {
+        "*"        = []
+        "policies" = ["blockchain_user"]
+    }
+    denied_parameters = {
+        "id" = []
+    }
+}
+```
+
+This lets it grant only `blockchain_user` (change the value if your user policy has another name), and refuses `id`, so it cannot rename an existing entity or repoint an existing alias. Even then, the master token is sensitive:
+
+* It can attach a userpass login it creates to an entity that has no userpass login yet. Create every user's userpass login at registration, and grant `blockchain_byok` as a token policy of the operator's login (userpass user or auth role), not on an entity or group.
+* It can import a mnemonic it knows under a name not yet registered.
 
 ---
 
