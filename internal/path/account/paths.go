@@ -29,6 +29,7 @@ func Paths() []*framework.Path {
 		pathSingleKeyAccountImport(),
 		pathSingleKeyExportBYOK(),
 		pathSingleKeySign(),
+		pathSingleKeySignHash(),
 		pathSingleKeySignTxLegacy(),
 		pathSingleKeySignTxEIP1559(),
 		pathSingleKeySignEIP712(),
@@ -137,9 +138,65 @@ func handleSingleKeySign(ctx context.Context, req *logical.Request, data *framew
 	}
 	dataBytes, err := hexutil.Decode(dataToSign)
 	if err != nil {
-		return nil, fmt.Errorf("decode data hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
+	if err != nil {
+		return nil, fmt.Errorf("sign hash: %w", err)
+	}
+	return &logical.Response{
+		Data: map[string]interface{}{
+			"signature": hexutil.Encode(signature),
+			"address":   acct.AddressStr,
+		},
+	}, nil
+}
+
+// pathSingleKeySignHash registers ECDSA signing of a caller-computed 32-byte hash on accounts/:name/sign-hash.
+func pathSingleKeySignHash() *framework.Path {
+	return &framework.Path{
+		Pattern:      "accounts/" + framework.GenericNameRegex("name") + "/sign-hash",
+		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a single-key account.",
+		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
+			"Grant this path only to callers that need it. The sign path hashes data with Keccak-256 and adds no prefix, " +
+			"so it can sign transaction and EIP-712 hashes too: deny sign and sign-hash together to withhold arbitrary signing.",
+		Fields: map[string]*framework.FieldSchema{
+			"name": {Type: framework.TypeString},
+			"hash": {
+				Type:        framework.TypeString,
+				Description: "The 32-byte hash to sign, as 0x-prefixed hex (0x plus 64 hex characters).",
+			},
+		},
+		ExistenceCheck: ExistenceSingleKeyAccount(),
+		Callbacks: map[logical.Operation]framework.OperationFunc{
+			logical.CreateOperation: handleSingleKeySignHash,
+			logical.UpdateOperation: handleSingleKeySignHash,
+		},
+	}
+}
+
+// handleSingleKeySignHash signs a 32-byte hash for the named single-key account without hashing it again.
+func handleSingleKeySignHash(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	wrapper := model.NewFieldDataWrapper(data)
+	hash, err := ethutil.ParseHash32(wrapper.GetString("hash", ""))
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	name, err := wrapper.MustGetString("name")
+	if err != nil {
+		return nil, err
+	}
+	acct, err := ReadSingleKeyAccount(ctx, req.Storage, name)
+	if err != nil {
+		return RespondLoadSingleKeyAccountError(err)
+	}
+	pk, err := acct.GetPrivateKeyECDSA()
+	if err != nil {
+		return nil, fmt.Errorf("single-key sign-hash: %w", err)
+	}
+	defer utils.ZeroKey(pk)
+
+	signature, err := ethutil.SignHash(hash, pk)
 	if err != nil {
 		return nil, fmt.Errorf("sign hash: %w", err)
 	}
@@ -189,7 +246,7 @@ func handleSingleKeyEncrypt(ctx context.Context, req *logical.Request, data *fra
 	}
 	dataBytes, err := hexutil.Decode(dataToEncrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode plaintext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	publicKeyECIES, err := acct.GetPublicKeyECIES()
 	if err != nil {
@@ -244,7 +301,7 @@ func handleSingleKeyDecrypt(ctx context.Context, req *logical.Request, data *fra
 	}
 	dataBytes, err := hexutil.Decode(dataToDecrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode ciphertext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	ecdsaKey, err := acct.GetPrivateKeyECDSA()
 	if err != nil {
@@ -254,7 +311,9 @@ func handleSingleKeyDecrypt(ctx context.Context, req *logical.Request, data *fra
 	privateKeyECIES := ecies.ImportECDSA(ecdsaKey)
 	plainText, err := ethutil.DecryptECIES(privateKeyECIES, dataBytes)
 	if err != nil {
-		return nil, fmt.Errorf("ecies decrypt: %w", err)
+		// The key loaded fine, so a failure here comes from the ciphertext: modified, truncated, or encrypted
+		// to a different key.
+		return logical.ErrorResponse("decrypt failed: the ciphertext is malformed, was modified, or was encrypted to a different key"), nil
 	}
 	return &logical.Response{
 		Data: map[string]interface{}{
@@ -378,15 +437,15 @@ func singleKeySignTxType0Fields() map[string]*framework.FieldSchema {
 		"name": {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -394,7 +453,7 @@ func singleKeySignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -402,16 +461,16 @@ func singleKeySignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"gas_price": {
 			Type:        framework.TypeString,
-			Description: "Gas price in wei (decimal).",
+			Description: "Gas price in wei (decimal or 0x-prefixed hex).",
 			Default:     "0",
 		},
 		"chainID": {
@@ -428,37 +487,16 @@ func handleSingleKeySignTxType0(ctx context.Context, req *logical.Request, data 
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSingleKeySigningKeyForTx(ctx, req.Storage, name)
 	if err != nil {
 		return RespondLoadSingleKeyAccountError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signType0TxSingleKey(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signType0TxSingleKey(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 const txTypeLabelEthereumType0 = "legacy"
@@ -483,15 +521,15 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		"name": {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -499,7 +537,7 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -507,16 +545,16 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"max_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max fee per gas (wei, decimal). Alias: maxFeePerGas.",
+			Description: "Max fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxFeePerGas.",
 		},
 		"maxFeePerGas": {
 			Type:        framework.TypeString,
@@ -524,7 +562,7 @@ func singleKeySignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"max_priority_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max priority fee per gas (wei, decimal). Alias: maxPriorityFeePerGas.",
+			Description: "Max priority fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxPriorityFeePerGas.",
 		},
 		"maxPriorityFeePerGas": {
 			Type:        framework.TypeString,
@@ -548,37 +586,16 @@ func handleSingleKeySignTxEIP1559(ctx context.Context, req *logical.Request, dat
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSingleKeySigningKeyForTx(ctx, req.Storage, name)
 	if err != nil {
 		return RespondLoadSingleKeyAccountError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signEIP1559TxSingleKey(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signEIP1559TxSingleKey(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // loadSingleKeySigningKeyForTx loads the account and returns an ECDSA key plus a zeroing cleanup.
@@ -655,7 +672,11 @@ func signEIP1559TxSingleKey(
 	if feeCap.Cmp(tip) < 0 {
 		return logical.ErrorResponse("max_fee_per_gas must be >= max_priority_fee_per_gas"), nil
 	}
-	al, err := ethutil.ParseAccessListJSON(wrapper.GetString("access_list", ""))
+	alJSON, err := wrapper.OptionalString("access_list")
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	al, err := ethutil.ParseAccessListJSON(alJSON)
 	if err != nil {
 		return logical.ErrorResponse("%s", err.Error()), nil
 	}

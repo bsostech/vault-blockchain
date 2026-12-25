@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -23,17 +22,20 @@ import (
 )
 
 // Paths returns all wallet (HD) paths.
-func Paths(walletMu *sync.Map) []*framework.Path {
+// Each call creates a new wallet lock set, so call it once per backend.
+func Paths() []*framework.Path {
+	locks := newWalletLocks()
 	return []*framework.Path{
 		pathListWallets(),
-		pathWalletCreateAuto(),
-		pathWalletImport(),
+		pathWalletCreateAuto(locks),
+		pathWalletImport(locks),
 		pathDerivedAccount(),
-		pathBatchDerivedAccounts(walletMu),
-		pathListDerivedAccounts(walletMu),
+		pathBatchDerivedAccounts(locks),
+		pathListDerivedAccounts(locks),
 		pathWalletSignTxLegacy(),
 		pathWalletSignTxEIP1559(),
 		pathWalletSign(),
+		pathWalletSignHash(),
 		pathWalletSignEIP712(),
 		pathWalletEncrypt(),
 		pathWalletDecrypt(),
@@ -42,11 +44,11 @@ func Paths(walletMu *sync.Map) []*framework.Path {
 	}
 }
 
-// pathListWallets registers LIST on wallets/ for wallet_id values with a seed.
+// pathListWallets registers LIST on wallets/ for the wallet_id values stored under it.
 func pathListWallets() *framework.Path {
 	return &framework.Path{
 		Pattern:        "wallets/?",
-		HelpSynopsis:   "List wallet_id values that have a stored seed",
+		HelpSynopsis:   "List the wallet_id values stored under wallets/",
 		Fields:         map[string]*framework.FieldSchema{},
 		ExistenceCheck: nil,
 		Callbacks: map[logical.Operation]framework.OperationFunc{
@@ -56,7 +58,7 @@ func pathListWallets() *framework.Path {
 }
 
 // pathWalletCreateAuto registers wallets/:wallet_id/create for auto-generated mnemonics.
-func pathWalletCreateAuto() *framework.Path {
+func pathWalletCreateAuto(locks walletLocks) *framework.Path {
 	return &framework.Path{
 		Pattern:      "wallets/" + framework.GenericNameRegex("wallet_id") + "/create",
 		HelpSynopsis: "Create a new wallet with a randomly generated BIP-39 mnemonic (24 words).",
@@ -68,7 +70,7 @@ func pathWalletCreateAuto() *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletSeed(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: handleWalletCreateAuto,
+			logical.CreateOperation: makeHandleWalletCreateAuto(locks),
 			logical.UpdateOperation: func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 				_ = ctx
 				if _, ok := data.Get("wallet_id").(string); !ok {
@@ -81,7 +83,7 @@ func pathWalletCreateAuto() *framework.Path {
 }
 
 // pathWalletImport registers wallets/:wallet_id/import for user-supplied mnemonics.
-func pathWalletImport() *framework.Path {
+func pathWalletImport(locks walletLocks) *framework.Path {
 	return &framework.Path{
 		Pattern:      "wallets/" + framework.GenericNameRegex("wallet_id") + "/import",
 		HelpSynopsis: "Create a wallet from an existing BIP-39 mnemonic.",
@@ -98,7 +100,7 @@ func pathWalletImport() *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletSeed(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: handleWalletImport,
+			logical.CreateOperation: makeHandleWalletImport(locks),
 			logical.UpdateOperation: func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 				_ = ctx
 				if _, err := model.NewFieldDataWrapper(data).MustGetString("wallet_id"); err != nil {
@@ -135,7 +137,7 @@ func pathDerivedAccount() *framework.Path {
 
 // pathBatchDerivedAccounts registers POST on wallets/:wallet_id/accounts/batch to create
 // multiple derived accounts in one request (bounded by maxBatchDerivedAccounts in crud.go).
-func pathBatchDerivedAccounts(walletMu *sync.Map) *framework.Path {
+func pathBatchDerivedAccounts(locks walletLocks) *framework.Path {
 	walletID := framework.GenericNameRegex("wallet_id")
 	return &framework.Path{
 		Pattern:      "wallets/" + walletID + "/accounts/batch",
@@ -150,17 +152,18 @@ func pathBatchDerivedAccounts(walletMu *sync.Map) *framework.Path {
 		},
 		ExistenceCheck: ExistenceWalletDerivedAccountsRoot(),
 		Callbacks: map[logical.Operation]framework.OperationFunc{
-			logical.CreateOperation: makeHandleBatchDerivedAccountCreate(walletMu),
-			logical.UpdateOperation: makeHandleBatchDerivedAccountCreate(walletMu),
+			logical.CreateOperation: makeHandleBatchDerivedAccountCreate(locks),
+			logical.UpdateOperation: makeHandleBatchDerivedAccountCreate(locks),
 		},
 	}
 }
 
-// pathListDerivedAccounts registers LIST, auto-create, and range-read on wallets/:wallet_id/accounts/.
-// POST derives and stores the next account using the auto-increment counter; walletMu ensures
+// pathListDerivedAccounts registers LIST (wallets/:wallet_id/accounts/), auto-create, and range-read
+// (wallets/:wallet_id/accounts).
+// POST derives and stores the next account using the auto-increment counter; the wallet lock ensures
 // the counter read-increment-write sequence is atomic within a single Vault active node.
 // GET (ReadOperation) with query params start and end returns an inclusive range of account metadata.
-func pathListDerivedAccounts(walletMu *sync.Map) *framework.Path {
+func pathListDerivedAccounts(locks walletLocks) *framework.Path {
 	walletID := framework.GenericNameRegex("wallet_id")
 	return &framework.Path{
 		Pattern:      "wallets/" + walletID + "/accounts/?",
@@ -180,8 +183,8 @@ func pathListDerivedAccounts(walletMu *sync.Map) *framework.Path {
 		Callbacks: map[logical.Operation]framework.OperationFunc{
 			logical.ListOperation:   handleListDerivedAccounts,
 			logical.ReadOperation:   handleReadDerivedAccountsRange,
-			logical.CreateOperation: makeHandleDerivedAccountCreate(walletMu),
-			logical.UpdateOperation: makeHandleDerivedAccountCreate(walletMu),
+			logical.CreateOperation: makeHandleDerivedAccountCreate(locks),
+			logical.UpdateOperation: makeHandleDerivedAccountCreate(locks),
 		},
 	}
 }
@@ -199,15 +202,15 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		"index":     {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -215,7 +218,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -223,16 +226,16 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"gas_price": {
 			Type:        framework.TypeString,
-			Description: "Gas price in wei (decimal).",
+			Description: "Gas price in wei (decimal or 0x-prefixed hex).",
 			Default:     "0",
 		},
 		"chainID": {
@@ -268,37 +271,16 @@ func handleWalletSignTxType0(ctx context.Context, req *logical.Request, data *fr
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSigningKeyForTx(ctx, req.Storage, walletID, indexStr)
 	if err != nil {
 		return RespondLoadWalletKeyError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signType0Tx(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signType0Tx(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // walletSignTxEIP1559Fields returns field schemas for wallet EIP-1559 transaction requests.
@@ -308,15 +290,15 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		"index":     {Type: framework.TypeString},
 		"chain_id": {
 			Type:        framework.TypeString,
-			Description: "Chain ID (decimal). Alias: chainID.",
+			Description: "Chain ID (decimal or 0x-prefixed hex). Alias: chainID.",
 		},
 		"nonce": {
 			Type:        framework.TypeString,
-			Description: "Transaction nonce (decimal).",
+			Description: "Transaction nonce (decimal or 0x-prefixed hex).",
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -324,7 +306,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"value": {
 			Type:        framework.TypeString,
-			Description: "Value in wei (decimal). Alias: amount. Default 0.",
+			Description: "Value in wei (decimal or 0x-prefixed hex). Alias: amount. Default 0.",
 		},
 		"amount": {
 			Type:        framework.TypeString,
@@ -332,16 +314,16 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"gas_limit": {
 			Type:        framework.TypeString,
-			Description: "Gas limit (decimal).",
+			Description: "Gas limit (decimal or 0x-prefixed hex).",
 			Default:     "21000",
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"max_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max fee per gas (wei, decimal). Alias: maxFeePerGas.",
+			Description: "Max fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxFeePerGas.",
 		},
 		"maxFeePerGas": {
 			Type:        framework.TypeString,
@@ -349,7 +331,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"max_priority_fee_per_gas": {
 			Type:        framework.TypeString,
-			Description: "Max priority fee per gas (wei, decimal). Alias: maxPriorityFeePerGas.",
+			Description: "Max priority fee per gas (wei, decimal or 0x-prefixed hex). Alias: maxPriorityFeePerGas.",
 		},
 		"maxPriorityFeePerGas": {
 			Type:        framework.TypeString,
@@ -391,37 +373,16 @@ func handleWalletSignTxEIP1559(ctx context.Context, req *logical.Request, data *
 	if err != nil {
 		return nil, err
 	}
+	tx, err := wrapper.TxCommonFields()
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
 	signingKey, acct, cleanup, err := loadSigningKeyForTx(ctx, req.Storage, walletID, indexStr)
 	if err != nil {
 		return RespondLoadWalletKeyError(err)
 	}
 	defer cleanup()
-
-	chainID, err := wrapper.MustGetBigIntAny("chain_id", "chainID")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	gasLimit, err := wrapper.MustGetUint64("gas_limit")
-	if err != nil {
-		return nil, err
-	}
-	nonce := wrapper.GetUint64("nonce", 0)
-	value := wrapper.BigIntWithAliases("value", "amount", big.NewInt(0))
-	inputStr := wrapper.GetString("data", "")
-	var txData []byte
-	if strings.TrimSpace(inputStr) != "" {
-		txData, err = hexutil.Decode(inputStr)
-		if err != nil {
-			return logical.ErrorResponse("invalid data hex: %s", err.Error()), nil
-		}
-	}
-	toStr := wrapper.GetStringFirstNonEmpty("to", "address_to")
-	var toPtr *common.Address
-	if toStr != "" {
-		addr := common.HexToAddress(toStr)
-		toPtr = &addr
-	}
-	return signEIP1559Tx(wrapper, chainID, nonce, gasLimit, value, txData, toPtr, signingKey, acct)
+	return signEIP1559Tx(wrapper, tx.ChainID, tx.Nonce, tx.GasLimit, tx.Value, tx.Data, tx.To, signingKey, acct)
 }
 
 // loadSigningKeyForTx loads the derived signing key and builds a model.Account for tx response helpers.
@@ -499,7 +460,11 @@ func signEIP1559Tx(
 	if feeCap.Cmp(tip) < 0 {
 		return logical.ErrorResponse("max_fee_per_gas must be >= max_priority_fee_per_gas"), nil
 	}
-	al, err := ethutil.ParseAccessListJSON(wrapper.GetString("access_list", ""))
+	alJSON, err := wrapper.OptionalString("access_list")
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	al, err := ethutil.ParseAccessListJSON(alJSON)
 	if err != nil {
 		return logical.ErrorResponse("%s", err.Error()), nil
 	}
@@ -563,9 +528,67 @@ func handleWalletSign(ctx context.Context, req *logical.Request, data *framework
 	}
 	dataBytes, err := hexutil.Decode(dataToSign)
 	if err != nil {
-		return nil, fmt.Errorf("decode data hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	signature, err := ethutil.SignKeccak256(dataBytes, pk)
+	if err != nil {
+		return nil, fmt.Errorf("sign hash: %w", err)
+	}
+	return &logical.Response{
+		Data: map[string]interface{}{
+			"signature": hexutil.Encode(signature),
+			"address":   derived.Address,
+		},
+	}, nil
+}
+
+// pathWalletSignHash registers ECDSA signing of a caller-computed 32-byte hash on wallets/.../accounts/:index/sign-hash.
+func pathWalletSignHash() *framework.Path {
+	walletID := framework.GenericNameRegex("wallet_id")
+	return &framework.Path{
+		Pattern:      "wallets/" + walletID + "/accounts/(?P<index>\\d+)/sign-hash",
+		HelpSynopsis: "Sign a 32-byte hash as is (no Keccak-256, no EIP-191 prefix) for a wallet-derived account",
+		HelpDescription: "Signs any 32 bytes, including transaction and EIP-712 hashes. " +
+			"Grant this path only to callers that need it. The sign path hashes data with Keccak-256 and adds no prefix, " +
+			"so it can sign transaction and EIP-712 hashes too: deny sign and sign-hash together to withhold arbitrary signing.",
+		Fields: map[string]*framework.FieldSchema{
+			"wallet_id": {Type: framework.TypeString},
+			"index":     {Type: framework.TypeString},
+			"hash": {
+				Type:        framework.TypeString,
+				Description: "The 32-byte hash to sign, as 0x-prefixed hex (0x plus 64 hex characters).",
+			},
+		},
+		ExistenceCheck: ExistenceWalletDerivedAccount(),
+		Callbacks: map[logical.Operation]framework.OperationFunc{
+			logical.CreateOperation: handleWalletSignHash,
+			logical.UpdateOperation: handleWalletSignHash,
+		},
+	}
+}
+
+// handleWalletSignHash signs a 32-byte hash for a wallet-derived account without hashing it again.
+func handleWalletSignHash(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	wrapper := model.NewFieldDataWrapper(data)
+	hash, err := ethutil.ParseHash32(wrapper.GetString("hash", ""))
+	if err != nil {
+		return logical.ErrorResponse("%s", err.Error()), nil
+	}
+	walletID, err := wrapper.MustGetString("wallet_id")
+	if err != nil {
+		return nil, err
+	}
+	indexStr, err := wrapper.MustGetString("index")
+	if err != nil {
+		return nil, err
+	}
+	pk, derived, err := LoadWalletDerivedPrivateKey(ctx, req.Storage, walletID, indexStr)
+	if err != nil {
+		return RespondLoadWalletKeyError(err)
+	}
+	defer utils.ZeroKey(pk)
+
+	signature, err := ethutil.SignHash(hash, pk)
 	if err != nil {
 		return nil, fmt.Errorf("sign hash: %w", err)
 	}
@@ -713,7 +736,7 @@ func handleWalletEncrypt(ctx context.Context, req *logical.Request, data *framew
 	}
 	dataBytes, err := hexutil.Decode(dataToEncrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode plaintext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	publicKeyECIES := ecies.ImportECDSAPublic(&pk.PublicKey)
 	cipherText, err := ethutil.EncryptECIES(publicKeyECIES, dataBytes)
@@ -772,12 +795,14 @@ func handleWalletDecrypt(ctx context.Context, req *logical.Request, data *framew
 	}
 	dataBytes, err := hexutil.Decode(dataToDecrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode ciphertext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	privateKeyECIES := ecies.ImportECDSA(pk)
 	plainText, err := ethutil.DecryptECIES(privateKeyECIES, dataBytes)
 	if err != nil {
-		return nil, fmt.Errorf("ecies decrypt: %w", err)
+		// The key loaded fine, so a failure here comes from the ciphertext: modified, truncated, or encrypted
+		// to a different key.
+		return logical.ErrorResponse("decrypt failed: the ciphertext is malformed, was modified, or was encrypted to a different key"), nil
 	}
 	return &logical.Response{
 		Data: map[string]interface{}{

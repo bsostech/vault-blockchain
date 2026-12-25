@@ -40,8 +40,8 @@ func pathSingleKeyExportBYOK() *framework.Path {
 	return &framework.Path{
 		Pattern:      "byok/export/account/" + framework.GenericNameRegex("name"),
 		HelpSynopsis: "Export an account private key wrapped for another party's key exchange key (KEK).",
-		HelpDescription: "Wraps the account's private key for the given RSA public key and returns a .byok blob. " +
-			"The account is not changed. Only the holder of the matching KEK private key can unwrap it, " +
+		HelpDescription: "Wraps the account's private key for the given RSA public key and returns a .byok blob " +
+			"(only the wrapped key with format=ciphertext). The account is not changed. Only the holder of the matching KEK private key can unwrap it, " +
 			"so grant byok/export/ only to trusted operators.",
 		Fields: byok.ExportFields(map[string]*framework.FieldSchema{
 			"name": {
@@ -89,10 +89,8 @@ func handleSingleKeyAccountExportBYOK(
 		return nil, fmt.Errorf("wrap private key for %s: %w", name, err)
 	}
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"byok_blob":             wrapped.Blob,
-			"address":               acct.AddressStr,
-			"kek_public_key_sha256": wrapped.KEKFingerprint,
-		},
+		Data: wrapped.ResponseData(map[string]interface{}{
+			"address": acct.AddressStr,
+		}),
 	}, nil
 }

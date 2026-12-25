@@ -18,7 +18,9 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/hashicorp/vault/sdk/framework"
@@ -38,45 +40,56 @@ func NewFieldDataWrapper(data *framework.FieldData) *FieldDataWrapper {
 	}
 }
 
-// GetStringFirstNonEmpty returns the first non-empty string among keys (API alias / evolution).
-func (f *FieldDataWrapper) GetStringFirstNonEmpty(keys ...string) string {
+// OptionalBigIntAny parses every non-empty value among keys (aliases of one field) with utils.ParseUint256, or
+// returns defaultVal when every key is empty. A value that is present but invalid is an error, never replaced
+// by defaultVal, and so are two aliases whose values differ.
+func (f *FieldDataWrapper) OptionalBigIntAny(defaultVal *big.Int, keys ...string) (*big.Int, error) {
+	var got *big.Int
+	var gotKey string
 	for _, k := range keys {
-		if s := f.GetString(k, ""); s != "" {
-			return s
+		if err := f.checkScalar(k); err != nil {
+			return nil, err
 		}
-	}
-	return ""
-}
-
-// BigIntWithAliases parses decimal integers from a then b; falls back to defaultVal when both empty.
-func (f *FieldDataWrapper) BigIntWithAliases(a, b string, defaultVal *big.Int) *big.Int {
-	if s := f.GetString(a, ""); s != "" {
-		if bi := utils.ValidNumber(s); bi != nil {
-			return bi
-		}
-	}
-	if s := f.GetString(b, ""); s != "" {
-		if bi := utils.ValidNumber(s); bi != nil {
-			return bi
-		}
-	}
-	return defaultVal
-}
-
-// MustGetBigIntAny requires a non-empty decimal string at one of the given keys.
-func (f *FieldDataWrapper) MustGetBigIntAny(keys ...string) (*big.Int, error) {
-	for _, k := range keys {
 		s := f.GetString(k, "")
 		if s == "" {
 			continue
 		}
-		bi := utils.ValidNumber(s)
-		if bi == nil {
-			return nil, fmt.Errorf("invalid decimal integer for key %q", k)
+		bi, err := utils.ParseUint256(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: %w", k, err)
 		}
-		return bi, nil
+		if got != nil && got.Cmp(bi) != 0 {
+			return nil, fmt.Errorf("conflicting values for %s and %s", gotKey, k)
+		}
+		if got == nil {
+			got, gotKey = bi, k
+		}
 	}
-	return nil, fmt.Errorf("missing non-empty decimal field: need one of %v", keys)
+	if got == nil {
+		return defaultVal, nil
+	}
+	return got, nil
+}
+
+// MustGetBigIntAny is OptionalBigIntAny with no default: it also errors when every key is empty.
+func (f *FieldDataWrapper) MustGetBigIntAny(keys ...string) (*big.Int, error) {
+	bi, err := f.OptionalBigIntAny(nil, keys...)
+	if err != nil {
+		return nil, err
+	}
+	if bi == nil {
+		return nil, fmt.Errorf("missing value: need one of %v", keys)
+	}
+	return bi, nil
+}
+
+// OptionalString reads a string field with the checkScalar rule: an unset key gives the schema default, or ""
+// when there is none, while null or a boolean is an error instead of "" or "1"/"0".
+func (f *FieldDataWrapper) OptionalString(key string) (string, error) {
+	if err := f.checkScalar(key); err != nil {
+		return "", err
+	}
+	return f.GetString(key, ""), nil
 }
 
 // GetString reads a string field, or defaultValue when unset or not a string.
@@ -105,93 +118,11 @@ func (f *FieldDataWrapper) MustGetString(key string) (string, error) {
 	return value, nil
 }
 
-// GetStringSlice reads a []string field, or defaultValue when unset or wrong type.
-func (f *FieldDataWrapper) GetStringSlice(key string, defaultValue []string) []string {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return defaultValue
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return defaultValue
-		}
-		value = append(value, str)
-	}
-	return value
-}
-
-// MustGetStringSlice returns a string slice at key or an error when missing or not a string slice.
-func (f *FieldDataWrapper) MustGetStringSlice(key string) ([]string, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return nil, f.errorResolve(key)
-	}
-	interfaceArray, ok := valueInterface.([]interface{})
-	if !ok {
-		return nil, f.errorTypeMismatch(key)
-	}
-	var value []string
-	for _, strInterface := range interfaceArray {
-		str, ok := strInterface.(string)
-		if !ok {
-			return nil, f.errorTypeMismatch(key)
-		}
-		value = append(value, str)
-	}
-	return value, nil
-}
-
-// GetBool reads a bool field, or defaultValue when unset or not a bool.
-func (f *FieldDataWrapper) GetBool(key string, defaultValue bool) bool {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return defaultValue
-	}
-	return value
-}
-
-// MustGetBool returns the bool at key or an error when missing or not a bool.
-func (f *FieldDataWrapper) MustGetBool(key string) (bool, error) {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return false, f.errorResolve(key)
-	}
-	value, ok := valueInterface.(bool)
-	if !ok {
-		return false, f.errorTypeMismatch(key)
-	}
-	return value, nil
-}
-
-// GetBigInt parses a decimal string field into *big.Int, or returns defaultValue.
-func (f *FieldDataWrapper) GetBigInt(key string, defaultValue *big.Int) *big.Int {
-	valueInterface := f.Get(key)
-	if valueInterface == nil {
-		return defaultValue
-	}
-	value, ok := valueInterface.(string)
-	if !ok {
-		return defaultValue
-	}
-	parsed := utils.ValidNumber(value)
-	if parsed == nil {
-		return defaultValue
-	}
-	return parsed
-}
-
-// MustGetBigInt parses a required decimal string field into *big.Int.
+// MustGetBigInt parses a required string field with utils.ParseUint256.
 func (f *FieldDataWrapper) MustGetBigInt(key string) (*big.Int, error) {
+	if err := f.checkScalar(key); err != nil {
+		return nil, err
+	}
 	valueInterface := f.Get(key)
 	if valueInterface == nil {
 		return nil, f.errorResolve(key)
@@ -200,29 +131,66 @@ func (f *FieldDataWrapper) MustGetBigInt(key string) (*big.Int, error) {
 	if !ok {
 		return nil, f.errorTypeMismatch(key)
 	}
-	parsed := utils.ValidNumber(value)
-	if parsed == nil {
-		return nil, fmt.Errorf("invalid decimal integer for key %q", key)
+	parsed, err := utils.ParseUint256(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", key, err)
 	}
 	return parsed, nil
 }
 
-// GetUint64 parses a decimal string field into uint64, or returns defaultValue on error.
-func (f *FieldDataWrapper) GetUint64(key string, defaultValue uint64) uint64 {
-	bigInt, err := f.MustGetBigInt(key)
-	if err != nil {
-		return defaultValue
+// OptionalUint64 parses a string field into uint64, or returns defaultValue when it is unset or empty.
+// A value that is present but invalid or wider than 64 bits is an error, never replaced by defaultValue.
+func (f *FieldDataWrapper) OptionalUint64(key string, defaultValue uint64) (uint64, error) {
+	if err := f.checkScalar(key); err != nil {
+		return 0, err
 	}
-	return bigInt.Uint64()
+	if f.GetString(key, "") == "" {
+		return defaultValue, nil
+	}
+	return f.MustGetUint64(key)
 }
 
-// MustGetUint64 parses a required decimal string field into uint64.
+// MustGetUint64 parses a required string field into uint64 and errors when it is wider than 64 bits.
 func (f *FieldDataWrapper) MustGetUint64(key string) (uint64, error) {
 	bigInt, err := f.MustGetBigInt(key)
 	if err != nil {
 		return 0, err
 	}
+	if !bigInt.IsUint64() {
+		return 0, fmt.Errorf("invalid %s: must fit in 64 bits", key)
+	}
 	return bigInt.Uint64(), nil
+}
+
+// maxExactJSONInteger bounds the JSON numbers checkScalar accepts: every integer below 2^53 survives a float64,
+// and nothing at or above it is guaranteed to.
+const maxExactJSONInteger = 1 << 53
+
+// checkScalar errors when key was sent with a value that is neither a string nor a JSON number, such as null
+// or a boolean. Vault would otherwise turn null into the field's default and true or false into "1" or "0",
+// so a typo in a client would be signed as a real value. A key that was not sent passes.
+//
+// Over the plugin's gRPC transport the SDK decodes request data with plain json.Unmarshal, so a JSON number
+// arrives as float64. It is accepted only as an integer below 2^53: a larger literal such as
+// 1000000000000000001 has already been rounded to a different value, which must not be signed.
+func (f *FieldDataWrapper) checkScalar(key string) error {
+	v, ok := f.Raw[key]
+	if !ok {
+		return nil
+	}
+	switch n := v.(type) {
+	case string, json.Number:
+		return nil
+	case float64:
+		if n != math.Trunc(n) || math.Abs(n) >= maxExactJSONInteger {
+			return fmt.Errorf("invalid %s: a JSON number must be an integer below 2^53; send larger values as a string", key)
+		}
+		return nil
+	case nil:
+		return fmt.Errorf("invalid %s: must not be null; omit the field instead", key)
+	default:
+		return fmt.Errorf("invalid %s: must be a string or a number, got %T", key, v)
+	}
 }
 
 // errorResolve returns a missing-field error for MustGet* helpers.

@@ -25,9 +25,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/hashicorp/vault/sdk/framework"
+	"github.com/hashicorp/vault/sdk/helper/locksutil"
 	"github.com/hashicorp/vault/sdk/logical"
 	"github.com/tyler-smith/go-bip39"
 
@@ -41,6 +41,25 @@ var errWalletAlreadyExists = errors.New("wallet_id already exists")
 // errAccountIndexLimitReached indicates the next derived index would exceed BIP-44 bounds.
 var errAccountIndexLimitReached = errors.New("account index limit reached")
 
+// walletLocks serialises work on one wallet_id: the seed existence check and write in create and
+// import, and the counter read-increment-write in account creation. It is a fixed set of hashed
+// locks, so memory stays bounded however many wallet_id values are requested. Each backend (mount)
+// gets its own set, so a long batch on one mount never blocks another. The locks live in one
+// process, so they hold only on a single active Vault node.
+type walletLocks locksutil.StandardLockArray
+
+// newWalletLocks returns the lock set for one backend.
+func newWalletLocks() walletLocks {
+	return walletLocks(locksutil.CreateLocks())
+}
+
+// lock locks wallet_id and returns the function that unlocks it.
+func (l walletLocks) lock(walletID string) (unlock func()) {
+	entry := locksutil.LockForKey(l, walletID)
+	entry.Lock()
+	return entry.Unlock
+}
+
 // maxBatchDerivedAccounts caps how many derived accounts one batch request may create.
 const maxBatchDerivedAccounts = 10000
 
@@ -51,9 +70,11 @@ const maxBulkReadDerivedSpan = 10000
 func putWalletSeedIfAbsent(
 	ctx context.Context,
 	req *logical.Request,
+	locks walletLocks,
 	walletID, mnemonic string,
 ) error {
 	seedKey := storagekey.SeedKey(walletID)
+	defer locks.lock(walletID)()
 	existing, err := req.Storage.Get(ctx, seedKey)
 	if err != nil {
 		return fmt.Errorf("get wallet seed %s: %w", walletID, err)
@@ -95,62 +116,70 @@ func respondWalletConflict(req *logical.Request) (*logical.Response, error) {
 	)
 }
 
-// handleWalletCreateAuto generates a 24-word mnemonic, stores it for wallet_id, and returns only the id.
-func handleWalletCreateAuto(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
-	walletID, err := model.NewFieldDataWrapper(data).MustGetString("wallet_id")
-	if err != nil || walletID == "" {
-		return logical.ErrorResponse("wallet_id is required"), nil
-	}
-
-	mnemonic, err := generateMnemonic24()
-	if err != nil {
-		return nil, err
-	}
-
-	if err := putWalletSeedIfAbsent(ctx, req, walletID, mnemonic); err != nil {
-		if errors.Is(err, errWalletAlreadyExists) {
-			return respondWalletConflict(req)
+// makeHandleWalletCreateAuto returns a handler that generates a 24-word mnemonic, stores it for
+// wallet_id, and returns only the id.
+func makeHandleWalletCreateAuto(locks walletLocks) framework.OperationFunc {
+	return func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+		walletID, err := model.NewFieldDataWrapper(data).MustGetString("wallet_id")
+		if err != nil || walletID == "" {
+			return logical.ErrorResponse("wallet_id is required"), nil
 		}
-		return nil, err
-	}
 
-	return &logical.Response{
-		Data: map[string]interface{}{
-			"wallet_id": walletID,
-		},
-	}, nil
+		mnemonic, err := generateMnemonic24()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := putWalletSeedIfAbsent(ctx, req, locks, walletID, mnemonic); err != nil {
+			if errors.Is(err, errWalletAlreadyExists) {
+				return respondWalletConflict(req)
+			}
+			return nil, err
+		}
+
+		return &logical.Response{
+			Data: map[string]interface{}{
+				"wallet_id": walletID,
+			},
+		}, nil
+	}
 }
 
-// handleWalletImport validates and stores an existing mnemonic for wallet_id without returning it.
-func handleWalletImport(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
-	wrapper := model.NewFieldDataWrapper(data)
-	walletID, err := wrapper.MustGetString("wallet_id")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	mnemonic, err := wrapper.MustGetString("mnemonic")
-	if err != nil {
-		return logical.ErrorResponse("%s", err.Error()), nil
-	}
-	if !bip39.IsMnemonicValid(mnemonic) {
-		return logical.ErrorResponse("invalid mnemonic"), nil
-	}
-
-	if err := putWalletSeedIfAbsent(ctx, req, walletID, mnemonic); err != nil {
-		if errors.Is(err, errWalletAlreadyExists) {
-			return respondWalletConflict(req)
+// makeHandleWalletImport returns a handler that validates and stores an existing mnemonic for
+// wallet_id without returning it.
+func makeHandleWalletImport(locks walletLocks) framework.OperationFunc {
+	return func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+		wrapper := model.NewFieldDataWrapper(data)
+		walletID, err := wrapper.MustGetString("wallet_id")
+		if err != nil {
+			return logical.ErrorResponse("%s", err.Error()), nil
 		}
-		return nil, err
-	}
+		mnemonic, err := wrapper.MustGetString("mnemonic")
+		if err != nil {
+			return logical.ErrorResponse("%s", err.Error()), nil
+		}
+		// Store the normalized form so the wallet derives the same addresses as other BIP-39 wallets.
+		mnemonic = model.NormalizeMnemonic(mnemonic)
+		if !bip39.IsMnemonicValid(mnemonic) {
+			return logical.ErrorResponse("invalid mnemonic"), nil
+		}
 
-	return &logical.Response{
-		Data: map[string]interface{}{
-			"wallet_id": walletID,
-		},
-	}, nil
+		if err := putWalletSeedIfAbsent(ctx, req, locks, walletID, mnemonic); err != nil {
+			if errors.Is(err, errWalletAlreadyExists) {
+				return respondWalletConflict(req)
+			}
+			return nil, err
+		}
+
+		return &logical.Response{
+			Data: map[string]interface{}{
+				"wallet_id": walletID,
+			},
+		}, nil
+	}
 }
 
-// handleListWallets returns sorted wallet_id values that have a stored seed entry.
+// handleListWallets returns the sorted wallet_id values found under wallets/, whether or not each has a stored seed.
 func handleListWallets(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 	children, err := req.Storage.List(ctx, "wallets/")
 	if err != nil {
@@ -174,7 +203,7 @@ func handleListWallets(ctx context.Context, req *logical.Request, _ *framework.F
 }
 
 // createNextDerivedAccount allocates the current counter index, persists derived metadata, and advances the counter.
-// Caller must hold the per-wallet mutex from walletMu and ensure the wallet seed exists.
+// Caller must hold the wallet lock and ensure the wallet seed exists.
 func createNextDerivedAccount(ctx context.Context, req *logical.Request, walletID, mnemonic string) (indexStr, address, derivationPath string, err error) {
 	nextIndex, err := ReadWalletCounter(ctx, req.Storage, walletID)
 	if err != nil {
@@ -209,18 +238,16 @@ func createNextDerivedAccount(ctx context.Context, req *logical.Request, walletI
 
 // makeHandleDerivedAccountCreate returns a handler that derives m/44'/60'/0'/0/<counter> and
 // persists address metadata for the wallet. The index is assigned automatically using a
-// per-wallet counter. walletMu serialises the counter read-increment-write sequence so that
+// per-wallet counter. The wallet lock serialises the counter read-increment-write sequence so that
 // concurrent requests to the same wallet_id cannot derive the same address.
-func makeHandleDerivedAccountCreate(walletMu *sync.Map) framework.OperationFunc {
+func makeHandleDerivedAccountCreate(locks walletLocks) framework.OperationFunc {
 	return func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 		walletID, err := model.NewFieldDataWrapper(data).MustGetString("wallet_id")
 		if err != nil || walletID == "" {
 			return logical.ErrorResponse("wallet_id is required"), nil
 		}
 
-		mu, _ := walletMu.LoadOrStore(walletID, &sync.Mutex{})
-		mu.(*sync.Mutex).Lock()
-		defer mu.(*sync.Mutex).Unlock()
+		defer locks.lock(walletID)()
 
 		seed, err := ReadWalletSeed(ctx, req.Storage, walletID)
 		if err != nil {
@@ -249,8 +276,8 @@ func makeHandleDerivedAccountCreate(walletMu *sync.Map) framework.OperationFunc 
 }
 
 // makeHandleBatchDerivedAccountCreate returns a handler that creates up to maxBatchDerivedAccounts
-// derived accounts in one request, holding the same per-wallet mutex for the whole loop.
-func makeHandleBatchDerivedAccountCreate(walletMu *sync.Map) framework.OperationFunc {
+// derived accounts in one request, holding the wallet lock for the whole loop.
+func makeHandleBatchDerivedAccountCreate(locks walletLocks) framework.OperationFunc {
 	return func(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
 		wrapper := model.NewFieldDataWrapper(data)
 		walletID, err := wrapper.MustGetString("wallet_id")
@@ -269,9 +296,7 @@ func makeHandleBatchDerivedAccountCreate(walletMu *sync.Map) framework.Operation
 			return logical.ErrorResponse("count must be <= %d", maxBatchDerivedAccounts), nil
 		}
 
-		mu, _ := walletMu.LoadOrStore(walletID, &sync.Mutex{})
-		mu.(*sync.Mutex).Lock()
-		defer mu.(*sync.Mutex).Unlock()
+		defer locks.lock(walletID)()
 
 		seed, err := ReadWalletSeed(ctx, req.Storage, walletID)
 		if err != nil {

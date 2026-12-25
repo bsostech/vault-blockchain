@@ -19,8 +19,9 @@ package utils
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"math/big"
-	"regexp"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common/math"
 )
@@ -42,17 +43,39 @@ func ZeroKey(k *ecdsa.PrivateKey) {
 	k.D.SetInt64(0)
 }
 
-// ValidNumber returns a valid positive integer
-func ValidNumber(input string) *big.Int {
-	if input == "" {
-		return big.NewInt(0)
+// ErrInvalidUint256 is returned by ParseUint256 for input that is not a non-negative integer of at most 256 bits.
+var ErrInvalidUint256 = errors.New("must be a non-negative integer of at most 256 bits, in decimal or 0x-prefixed hex")
+
+// ParseUint256 parses a non-negative integer of at most 256 bits, written in decimal or as 0x-prefixed hex,
+// ignoring surrounding whitespace. Empty input, signs, junk, and values wider than 256 bits return
+// ErrInvalidUint256.
+func ParseUint256(input string) (*big.Int, error) {
+	s := strings.TrimSpace(input)
+	digits, isDigit := s, isDecimalDigit
+	if len(s) >= 2 && (s[:2] == "0x" || s[:2] == "0X") {
+		digits, isDigit = s[2:], isHexDigit
 	}
-	matched, err := regexp.MatchString("([0-9])", input)
-	if !matched || err != nil {
-		return nil
+	// Check every character before parsing: big.Int.SetString accepts a sign, so "-1", "+5", and even "0x-1"
+	// would otherwise parse.
+	if digits == "" {
+		return nil, ErrInvalidUint256
 	}
-	amount := math.MustParseBig256(input)
-	return amount.Abs(amount)
+	for i := 0; i < len(digits); i++ {
+		if !isDigit(digits[i]) {
+			return nil, ErrInvalidUint256
+		}
+	}
+	v, ok := math.ParseBig256(s)
+	if !ok || v.Sign() < 0 {
+		return nil, ErrInvalidUint256
+	}
+	return v, nil
+}
+
+func isDecimalDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+func isHexDigit(c byte) bool {
+	return isDecimalDigit(c) || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
 // ZeroBytes overwrites b with zeros. Use it to clear sensitive buffers (for example DER-encoded keys) after use.

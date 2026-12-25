@@ -30,7 +30,6 @@ import (
 	"encoding/pem"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
@@ -56,10 +55,9 @@ type walletBYOKEnv struct {
 
 func newWalletBYOKEnv(t *testing.T) *walletBYOKEnv {
 	t.Helper()
-	var mu sync.Map
 	return &walletBYOKEnv{
 		t:    t,
-		b:    &framework.Backend{Paths: Paths(&mu)},
+		b:    &framework.Backend{Paths: Paths()},
 		s:    &logical.InmemStorage{},
 		keks: map[string]*rsa.PrivateKey{},
 	}
@@ -384,13 +382,51 @@ func TestWalletExportBYOK_rejects(t *testing.T) {
 // where the user policy's wallets/<entity>/* wildcard would grant it to every user.
 func TestWalletExportPathOutsideWallets(t *testing.T) {
 	t.Parallel()
-	var mu sync.Map
-	for _, p := range Paths(&mu) {
+	for _, p := range Paths() {
 		if strings.HasPrefix(p.Pattern, "wallets/") && strings.Contains(p.Pattern, "export") {
 			t.Fatalf("export path %q is under wallets/", p.Pattern)
 		}
 	}
 	if got := pathWalletExportBYOK().Pattern; !strings.HasPrefix(got, "byok/export/wallet/") {
 		t.Fatalf("export pattern=%q, want prefix byok/export/wallet/", got)
+	}
+}
+
+// TestWalletExportBYOK_ciphertextFormat verifies format=ciphertext returns the bare wrapped seed and keeps
+// key_type in the response, since there is no .byok envelope to carry it.
+func TestWalletExportBYOK_ciphertextFormat(t *testing.T) {
+	t.Parallel()
+	e := newWalletBYOKEnv(t)
+	e.importWallet("w1", testMnemonic)
+	kek := e.createKEK("k1")
+
+	resp := e.do(logical.UpdateOperation, "byok/export/wallet/w1", map[string]interface{}{
+		"kid":                kek["kid"],
+		"kek_public_key_pem": kek["public_key_pem"],
+		"format":             byok.FormatCiphertext,
+	})
+	if resp == nil || resp.IsError() {
+		t.Fatalf("export failed: %#v", resp)
+	}
+	if _, ok := resp.Data["byok_blob"]; ok {
+		t.Fatalf("format=ciphertext also returned byok_blob: %#v", resp.Data)
+	}
+	if resp.Data["key_type"] != byokcrypto.KeyTypeBIP39Seed || resp.Data["kek_public_key_sha256"] != kek["public_key_sha256"] {
+		t.Fatalf("data=%#v", resp.Data)
+	}
+	ct, err := base64.StdEncoding.DecodeString(resp.Data["wrapped_key"].(string))
+	if err != nil {
+		t.Fatalf("wrapped_key is not standard Base64: %v", err)
+	}
+	want := bip39.NewSeed(testMnemonic, "")
+	if bytes.Contains(ct, want) {
+		t.Fatal("wrapped_key contains the seed in the clear")
+	}
+	seed, err := byokcrypto.UnwrapKey(e.keks["k1"], &byokcrypto.Blob{Ciphertext: base64.RawURLEncoding.EncodeToString(ct)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(seed, want) {
+		t.Fatal("unwrapped seed differs from the wallet seed")
 	}
 }

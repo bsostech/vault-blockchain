@@ -86,6 +86,7 @@ func fieldData(raw map[string]interface{}) *framework.FieldData {
 		"maxPriorityFeePerGas",
 		"access_list",
 		"payload",
+		"hash",
 	}
 
 	schema := make(map[string]*framework.FieldSchema, len(raw)+len(baseKeys))
@@ -255,6 +256,62 @@ func TestHandleSingleKeyEncryptDecrypt_roundTrip(t *testing.T) {
 	}
 }
 
+// TestHandleSingleKeyEncryptDecrypt_badInputIs400 verifies that input the client got wrong (bad hex, a modified or
+// truncated ciphertext, one encrypted to another key) is a 400 logical error, not a 500.
+func TestHandleSingleKeyEncryptDecrypt_badInputIs400(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := new(logical.InmemStorage)
+	_, cleanup := mustPutSingleKeyAccount(ctx, t, s, "abad")
+	t.Cleanup(cleanup)
+	_, cleanup2 := mustPutSingleKeyAccount(ctx, t, s, "aother")
+	t.Cleanup(cleanup2)
+	req := &logical.Request{Storage: s}
+
+	encrypt := func(name string) string {
+		resp, err := handleSingleKeyEncrypt(ctx, req, fieldData(map[string]interface{}{
+			"name": name, "data": hexutil.Encode([]byte("secret")),
+		}))
+		if err != nil || resp == nil || resp.IsError() {
+			t.Fatalf("encrypt: %v %v", err, resp)
+		}
+		return resp.Data["ciphertext"].(string)
+	}
+	ct := encrypt("abad")
+	modified := []byte(ct)
+	if modified[len(modified)-1] == '0' {
+		modified[len(modified)-1] = '1'
+	} else {
+		modified[len(modified)-1] = '0'
+	}
+
+	for name, tc := range map[string]struct {
+		handler framework.OperationFunc
+		data    string
+	}{
+		"encrypt bad hex":         {handleSingleKeyEncrypt, "0xzz"},
+		"encrypt no 0x":           {handleSingleKeyEncrypt, "68656c6c6f"},
+		"encrypt empty":           {handleSingleKeyEncrypt, ""},
+		"decrypt bad hex":         {handleSingleKeyDecrypt, "0xzz"},
+		"decrypt empty":           {handleSingleKeyDecrypt, ""},
+		"decrypt modified":        {handleSingleKeyDecrypt, string(modified)},
+		"decrypt truncated":       {handleSingleKeyDecrypt, ct[:40]},
+		"decrypt for another key": {handleSingleKeyDecrypt, encrypt("aother")},
+	} {
+		resp, err := tc.handler(ctx, req, fieldData(map[string]interface{}{
+			"name": "abad", "data": tc.data,
+		}))
+		if err != nil {
+			t.Errorf("%s: err=%v want a 400 logical error, not a 500.", name, err)
+			continue
+		}
+		if resp == nil || !resp.IsError() {
+			t.Errorf("%s: resp=%v want a logical error.", name, resp)
+		}
+	}
+}
+
 // TestHandleSingleKeySignEIP712_recoversAddress verifies EIP-712 signature recovers the signer address.
 func TestHandleSingleKeySignEIP712_recoversAddress(t *testing.T) {
 	t.Parallel()
@@ -418,6 +475,7 @@ func TestHandleSingleKeySignTxEIP1559_smoke(t *testing.T) {
 	resp, err := handleSingleKeySignTxEIP1559(ctx, req, fieldData(map[string]interface{}{
 		"name":                     "a5",
 		"chain_id":                 "1",
+		"to":                       "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
 		"gas_limit":                "21000",
 		"max_fee_per_gas":          "2",
 		"max_priority_fee_per_gas": "1",

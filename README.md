@@ -4,7 +4,7 @@ vault-blockchain is a Vault plugin to generate and store Ethereum private keys. 
 
 It supports two modes:
 
-- **Wallet mode (HD)**: `wallets/:wallet_id/...` — BIP-39 mnemonic seed; derived Ethereum accounts at `m/44'/60'/0'/0/<index>` using a per-wallet counter. Create one account per write on `.../accounts/`, up to **10000** per write on `.../accounts/batch`, **`LIST`** on `.../accounts/` lists stored indices, and **`GET .../accounts?start=N&end=M`** returns address metadata for an inclusive **`start`..`end`** range (max **10000** indices per call).
+- **Wallet mode (HD)**: `wallets/:wallet_id/...` — BIP-39 mnemonic seed; derived Ethereum accounts at `m/44'/60'/0'/0/<index>` using a per-wallet counter. Create one account per write on `.../accounts`, up to **10000** per write on `.../accounts/batch`, **`LIST`** on `.../accounts/` lists stored indices, and **`GET .../accounts?start=N&end=M`** returns address metadata for an inclusive **`start`..`end`** range (max **10000** indices per call).
 - **Single-key account mode**: `accounts/:name/...` — one independently generated (or imported) key per logical name.
 
 ## Quick Start
@@ -23,7 +23,7 @@ make build-local
 ## HCL Policies
 
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
-The master token is used only to register accounts; it cannot read credentials. Each user token is bound to a Vault identity, so it can only operate keys under that identity.
+Each user token is bound to a Vault identity, so it can only operate keys under that identity.
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
@@ -72,6 +72,49 @@ path "blockchain/accounts/{{identity.entity.name}}/*" {
 }
 ```
 
+The policies in `configs/` are examples; adjust them to your deployment. The master token registers users, so we recommend limiting the policies it can give:
+
+```hcl
+path "auth/userpass/users/*" {
+    capabilities = [ "create" ]
+    allowed_parameters = {
+        "*"              = []
+        "token_policies" = ["blockchain_user"]
+        "policies"       = ["blockchain_user"]
+    }
+}
+
+path "identity/entity" {
+    capabilities = [ "read", "update" ]
+    allowed_parameters = {
+        "*"        = []
+        "policies" = ["blockchain_user"]
+    }
+}
+```
+
+This lets it grant only `blockchain_user` (change the value if your user policy has another name).
+
+For stronger isolation between users, scope the user policy by userpass username instead of entity name. Only the holder of the password can log in as that username, so keys stay tied to that login even if identity records are changed:
+
+```hcl
+path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
+    capabilities = [ "create", "read", "update", "list" ]
+}
+
+path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
+    capabilities = [ "create", "read", "update", "list" ]
+}
+```
+
+Replace `<userpass_accessor>` with your userpass mount accessor from `vault auth list`.
+
+The master token manages identities, so keep it with the registration service only:
+
+* It can update or disable entities.
+* It can attach a userpass login it creates to an entity that has no userpass login. Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
+* It can import a mnemonic under a name not yet registered.
+
 ---
 
 ## API — Wallet Mode (HD)
@@ -98,14 +141,14 @@ No parameters.
 
 * `wallet_id` `(string: <required>)` - Logical wallet identifier in the path.
 
-**Response:** `{ "wallet_id": "alice" }`
+**Response:** `{ "wallet_id": "alice" }`. If `wallet_id` already has a wallet, the request is refused with `409` `wallet_id already exists`.
 
 ##### `POST blockchain/wallets/:wallet_id/import`
 
 * `wallet_id` `(string: <required>)` - Logical wallet identifier in the path.
-* `mnemonic` `(string: <required>)` - BIP-39 mnemonic phrase.
+* `mnemonic` `(string: <required>)` - BIP-39 mnemonic phrase (English wordlist). It is NFKD-normalized (as BIP-39 requires), lowercased, and its words are joined with single spaces before it is validated and stored, so a phrase pasted with a trailing newline, extra spaces, capitals, ligatures, or full-width letters gives the same addresses as MetaMask or ethers.js.
 
-**Response:** `{ "wallet_id": "alice" }`
+**Response:** `{ "wallet_id": "alice" }`. If `wallet_id` already has a wallet, the request is refused with `409` `wallet_id already exists`.
 
 ### Derived Accounts
 
@@ -114,7 +157,7 @@ New accounts are assigned the next free **address index** from a per-wallet coun
 | Method | Path |
 | ------ | ---- |
 | `LIST` | `blockchain/wallets/:wallet_id/accounts/` |
-| `POST` | `blockchain/wallets/:wallet_id/accounts/` — create **one** derived account at the next counter index (`Create` and `Update` are both wired for Vault HTTP routing). |
+| `POST` | `blockchain/wallets/:wallet_id/accounts` — create **one** derived account at the next counter index (`Create` and `Update` are both wired for Vault HTTP routing). |
 | `POST` | `blockchain/wallets/:wallet_id/accounts/batch` — create **many** accounts in one request (see below). |
 | `GET`  | `blockchain/wallets/:wallet_id/accounts` — read metadata for every index in an inclusive **`start`..`end`** range (query params; see below). |
 | `GET`  | `blockchain/wallets/:wallet_id/accounts/:index` — read stored address and derivation path for a **decimal** non-negative index (`0..2147483647`). |
@@ -145,7 +188,9 @@ vault read blockchain/wallets/alice/accounts start=2 end=5
 
 **Response:** `{ "wallet_id": "...", "accounts": [ { "account_index": "...", "address": "0x...", "derivation_path": "..." }, ... ] }` — one element per index from `start` through `end`, in order.
 
-##### `POST blockchain/wallets/:wallet_id/accounts/`
+##### `POST blockchain/wallets/:wallet_id/accounts`
+
+Vault refuses a write to a path ending in `/` (`cannot write to a path ending in '/'`), so call the HTTP API without the trailing slash. The `vault` CLI removes it on its own: `vault write -force blockchain/wallets/:wallet_id/accounts/` also works.
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 
@@ -194,27 +239,29 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `gas_price` `(string: <optional>)` - Gas price in wei (decimal). Default `0`.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
 ##### `POST blockchain/wallets/:wallet_id/accounts/:index/sign-tx/eip1559`
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal). Alias: `maxFeePerGas`.
-* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal). Alias: `maxPriorityFeePerGas`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
+* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
+
+Every number is a non-negative integer, in decimal or as 0x-prefixed hex, and must fit the field: 256 bits for amounts and fees, 64 bits for `nonce` and `gas_limit`. A field that is present but malformed, such as `1.5`, `1e18`, `-1`, or `21000abc`, or a `to` that is not a valid address, is refused with HTTP 400 and nothing is signed. It is never replaced by a default or by the zero address. A field and its alias, such as `value` and `amount` or `to` and `address_to`, may both be sent only if both are valid and they agree; otherwise the request is refused. Each field must be a string or a JSON number, and a JSON number must be an integer below 2^53 (`9007199254740992`); send larger values, which most wei amounts are, as a string, since a JSON number that large may already have been rounded. `null` or `true`/`false` is refused rather than read as omitted, `1`, or `0`, so leave a field out to get its default (and leave `to` out for contract creation). `"to": ""` is refused for the same reason, and so is a transaction with neither `to` nor `data`: it would deploy a contract with no code, and any `value` sent with it could never be moved again.
 
 ### Wallet Sign Data
 
@@ -226,7 +273,23 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign.
+* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign. A missing `0x` prefix, odd length, or non-hex character is rejected with `400` (for example `decode data hex: hex string without 0x prefix`).
+
+**Response:** `{ "signature": "0x...", "address": "0x..." }`
+
+### Wallet Sign Hash
+
+| Method | Path |
+| ------ | ---- |
+| `POST` | `blockchain/wallets/:wallet_id/accounts/:index/sign-hash` |
+
+Signs a 32-byte hash the caller has already computed. See [Sign Hash](#sign-hash) for the format and the policy warning.
+
+#### Parameters
+
+* `wallet_id` `(string: <required>)` - Wallet identifier in the path.
+* `index` `(string: <required>)` - BIP-44 address index in the path.
+* `hash` `(string: <required>)` - 0x-prefixed hex of the 32-byte hash to sign (`0x` plus 64 hex characters).
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
 
@@ -257,7 +320,7 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES). A missing or empty value, missing `0x` prefix, odd length, or non-hex character is rejected with `400`.
 
 **Response:** `{ "ciphertext": "0x..." }`
 
@@ -265,7 +328,7 @@ If the batch is rejected because it would exceed the BIP-44 index bound, **no** 
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES). Bad hex, or a ciphertext that was modified, truncated, or encrypted to a different key, is rejected with `400`.
 
 **Response:** `{ "plaintext": "0x..." }`
 
@@ -335,26 +398,28 @@ No parameters.
 ##### `POST blockchain/accounts/:name/sign-tx/legacy`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `gas_price` `(string: <optional>)` - Gas price in wei (decimal). Default `0`.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `gas_price` `(string: <optional>)` - Gas price in wei (decimal or 0x-prefixed hex). Default `0`.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
 
 ##### `POST blockchain/accounts/:name/sign-tx/eip1559`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `chain_id` `(string: <required>)` - Chain ID (decimal). Alias: `chainID`.
-* `nonce` `(string: <optional>)` - Transaction nonce (decimal).
-* `to` `(string: <optional>)` - Recipient hex address. Alias: `address_to`. Omit for contract creation.
-* `value` `(string: <optional>)` - Value in wei (decimal). Alias: `amount`. Default `0`.
-* `gas_limit` `(string: <optional>)` - Gas limit (decimal). Default `21000`.
-* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal). Alias: `maxFeePerGas`.
-* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal). Alias: `maxPriorityFeePerGas`.
+* `chain_id` `(string: <required>)` - Chain ID (decimal or 0x-prefixed hex), greater than 0. Alias: `chainID`.
+* `nonce` `(string: <optional>)` - Transaction nonce (decimal or 0x-prefixed hex). Default `0`.
+* `to` `(string: <optional>)` - Recipient address: 40 hex characters, optional `0x` prefix. A mixed-case address must carry a valid EIP-55 checksum. Alias: `address_to`. Omit for contract creation, which then requires `data`. An empty string is refused, not read as contract creation.
+* `value` `(string: <optional>)` - Value in wei (decimal or 0x-prefixed hex). Alias: `amount`. Default `0`.
+* `gas_limit` `(string: <optional>)` - Gas limit (decimal or 0x-prefixed hex). Default `21000`.
+* `max_fee_per_gas` `(string: <required>)` - Max fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxFeePerGas`.
+* `max_priority_fee_per_gas` `(string: <required>)` - Max priority fee per gas in wei (decimal or 0x-prefixed hex). Alias: `maxPriorityFeePerGas`.
 * `access_list` `(string: <optional>)` - EIP-2930 access list as JSON array.
-* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex. Default empty.
+* `data` `(string: <optional>)` - Transaction calldata as 0x-prefixed hex, or the contract bytecode when `to` is omitted. Default empty; required for contract creation.
+
+Numbers and `to` are validated as for [wallet sign-tx](#wallet-sign-transaction): malformed input is refused with HTTP 400 and nothing is signed.
 
 ### Sign Data
 
@@ -365,9 +430,56 @@ No parameters.
 #### Parameters
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign.
+* `data` `(string: <required>)` - 0x-prefixed hex payload to Keccak-256 hash and sign. A missing `0x` prefix, odd length, or non-hex character is rejected with `400` (for example `decode data hex: hex string without 0x prefix`).
 
 **Response:** `{ "signature": "0x...", "address": "0x..." }`
+
+### Sign Hash
+
+| Method | Path |
+| ------ | ---- |
+| `POST` | `blockchain/accounts/:name/sign-hash` |
+
+Signs a 32-byte hash the caller has already computed, for callers that do not send the content to Vault (the same way a Key Manager or HSM is called). Vault sees only the hash and cannot recover the content from it.
+
+The hash is signed as is: Vault does not apply Keccak-256 and does not add the EIP-191 (`personal_sign`) prefix. The caller computes the digest, for example `keccak256("\x19Ethereum Signed Message:\n" + len + message)` for `personal_sign`, the EIP-712 digest, or a transaction signing hash. The signature uses the same format as `sign` and `sign-eip712`: 65 bytes `r || s || v` with `v` = `0` or `1` (add 27 for `ecrecover` in Solidity or `personal_sign` style checks; for EIP-155 legacy transactions use `chain_id * 2 + 35 + v`).
+
+Every key this plugin signs with lives in Vault storage: generated or imported single-key accounts and HD-derived accounts. `sign-hash` works the same for all of them. vault-blockchain does not sign through an external HSM or KMS; BYOK only exports a wrapped copy and the key stays in Vault, so `sign-hash` keeps working for exported keys. The copy in the HSM or KMS is signed through that HSM or KMS, not through this plugin.
+
+#### Parameters
+
+* `name` `(string: <required>)` - Logical account name in the path.
+* `hash` `(string: <required>)` - 0x-prefixed hex of the 32-byte hash to sign (`0x` plus 64 hex characters), the same encoding `sign` takes for `data`. A missing `0x` prefix, odd length, non-hex character, or any length other than 32 bytes is rejected with `400` (for example `decode hash hex: hex string without 0x prefix`).
+
+**Response:** `{ "signature": "0x...", "address": "0x..." }`
+
+#### Policy
+
+`sign-hash` signs any 32 bytes, including transaction hashes and EIP-712 digests. A token that can call it can sign anything the account can sign, and Vault cannot check what the hash stands for. The other sign paths at least see the content, so a policy or audit log can tell what was signed; with `sign-hash`, the audit log shows only the hash (HMAC'd by default).
+
+`sign-hash` is not the only path that can do this. `sign` signs the Keccak-256 of `data` with no prefix, and a transaction hash is the Keccak-256 of the transaction's RLP encoding and an EIP-712 digest is the Keccak-256 of `0x1901 || domainSeparator || hashStruct(message)`. A caller who passes that encoding as `data` gets the same signature `sign-hash` returns for the hash, and Vault does not check what `data` is. Denying `sign-hash` alone therefore does not stop a token from signing arbitrary transactions or digests: to withhold that, deny `sign` and `sign-hash` together.
+
+Both are separate paths, so a policy can grant or deny them on their own. The policy in `configs/blockchain_user.hcl` grants every path under the user's own wallets and accounts, `sign` and `sign-hash` included. To withhold them, add these `deny` rules, either to that policy (they are in it, commented out) or to another policy attached to the same token:
+
+```hcl
+path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign" {
+    capabilities = [ "deny" ]
+}
+
+path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign-hash" {
+    capabilities = [ "deny" ]
+}
+
+path "blockchain/accounts/{{identity.entity.name}}/sign" {
+    capabilities = [ "deny" ]
+}
+
+path "blockchain/accounts/{{identity.entity.name}}/sign-hash" {
+    capabilities = [ "deny" ]
+}
+```
+
+Keep the templated name. Vault merges every policy attached to a token and uses the most specific matching rule, and a rule whose first wildcard comes earlier is less specific. `blockchain/accounts/+/sign-hash` loses to `blockchain/accounts/{{identity.entity.name}}/*`, so a `deny` written with `+` in place of the name does not take effect.
 
 ### Sign EIP-712
 
@@ -394,14 +506,14 @@ No parameters.
 ##### `POST blockchain/accounts/:name/encrypt`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES). A missing or empty value, missing `0x` prefix, odd length, or non-hex character is rejected with `400`.
 
 **Response:** `{ "ciphertext": "0x..." }`
 
 ##### `POST blockchain/accounts/:name/decrypt`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES). Bad hex, or a ciphertext that was modified, truncated, or encrypted to a different key, is rejected with `400`.
 
 **Response:** `{ "plaintext": "0x..." }`
 
@@ -433,6 +545,14 @@ These HSMs were tested as the receiving side with KEKs of 2048, 3072, and 4096 b
 
 Other PKCS#11 HSMs follow the same steps; see [docs/integrations](docs/integrations/README.md). Wallet seed export uses the same unwrap steps; deriving accounts from the seed needs BIP-32 in the HSM, which SoftHSM2 does not have (see [HD Wallet Seed](docs/integrations/README.md#hd-wallet-seed)).
 
+### Supported Cloud KMSs
+
+| Cloud KMS | Guide |
+| --------- | ----- |
+| AWS KMS | [docs/integrations/AWS-KMS-integration.md](docs/integrations/AWS-KMS-integration.md) |
+| Google Cloud KMS | [docs/integrations/GCP-Cloud-KMS-integration.md](docs/integrations/GCP-Cloud-KMS-integration.md) |
+| Azure Key Vault | [docs/integrations/Azure-Key-Vault-integration.md](docs/integrations/Azure-Key-Vault-integration.md) |
+
 ### Transfer Format
 
 A `.byok` file is JSON:
@@ -453,7 +573,18 @@ A `.byok` file is JSON:
 * AES-KWP is AES Key Wrap with Padding (RFC 5649). vault-blockchain always uses a 256-bit AES key.
 * The wrapped private key is a PKCS#8 `PrivateKeyInfo` (DER) holding an RFC 5915 `ECPrivateKey` on secp256k1 (OID `1.3.132.0.10`).
 * `key_type` is optional and not part of the Azure format. It is absent for a private key, including one derived from a wallet. `byok/export/wallet/:wallet_id` sets it to `bip39-seed`; the wrapped value is then the raw 64-byte BIP-39 seed instead of PKCS#8 (see [Wallet Export](#wallet-export)).
-* The export response returns the whole `.byok` file Base64 encoded (standard alphabet) as `byok_blob`.
+* The export response returns the whole `.byok` file Base64 encoded (standard alphabet) as `byok_blob`, except with `format=ciphertext` (see [Output Formats](#output-formats)).
+
+### Output Formats
+
+Every export call takes an optional `format`:
+
+| `format` | Response field | Value | For |
+| -------- | -------------- | ----- | --- |
+| `byok` (default) | `byok_blob` | The whole `.byok` file, Base64 encoded (standard alphabet) | Azure Key Vault, which imports the `.byok` file as it is |
+| `ciphertext` | `wrapped_key` | The bytes of the `.byok` `ciphertext` (`RSA-OAEP part \|\| AES-KWP part`), Base64 encoded (standard alphabet), without the JSON envelope | AWS KMS and Google Cloud KMS, which take these bytes as the encrypted key material, and PKCS#11 unwrap |
+
+Both formats wrap the key the same way; `ciphertext` only leaves out the envelope. `kid` is still required with `ciphertext`, although it is not in the output. The other response fields, including `kek_public_key_sha256`, are the same in both formats. A wallet seed export keeps `key_type` in the response, since there is no envelope to carry it. An empty or `null` `format` means `byok`; any other value is refused with a 400.
 
 ### Export
 
@@ -462,10 +593,11 @@ A `.byok` file is JSON:
 ##### `POST blockchain/byok/export/account/:name`
 
 * `name` `(string: <required>)` - Name of the account to export, in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
-**Response:** `{ "byok_blob": "<base64>", "address": "0x...", "kek_public_key_sha256": "<hex>" }`
+**Response:** `{ "byok_blob": "<base64>", "address": "0x...", "kek_public_key_sha256": "<hex>" }`. With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 Export copies the key: the account is unchanged. Compare `kek_public_key_sha256` with the fingerprint shown by the receiving side to confirm the public key was not replaced before it reached you.
 
@@ -481,8 +613,9 @@ Export returns the account's private key wrapped for whatever public key the cal
 ##### `POST blockchain/byok/export/wallet/:wallet_id`
 
 * `wallet_id` `(string: <required>)` - Wallet to export, in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
 **Response:**
 
@@ -494,6 +627,8 @@ Export returns the account's private key wrapped for whatever public key the cal
   "kek_public_key_sha256": "<hex>"
 }
 ```
+
+With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 What is exported is the wallet's BIP-39 **seed**, not its mnemonic. The seed is `PBKDF2-HMAC-SHA512(password = mnemonic, salt = "mnemonic", 2048 iterations, 64 bytes)`, the BIP-39 seed with an empty passphrase, which is what vault-blockchain derives its accounts from. The mnemonic itself never leaves vault-blockchain, and the seed cannot be turned back into it. The blob is the same `.byok` envelope as an account export; the plaintext is the raw 64-byte seed instead of PKCS#8, and the blob carries `"key_type": "bip39-seed"`.
 
@@ -514,8 +649,9 @@ The seed gives every account of the wallet, those already created and any create
 
 * `wallet_id` `(string: <required>)` - Wallet the account belongs to, in the path.
 * `index` `(string: <required>)` - BIP-44 address index of an existing derived account (0 to 2147483647, no leading zeros), in the path.
-* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes).
+* `kid` `(string: <required>)` - Identifier of the receiving KEK, written to the blob header (up to 1024 bytes). Required with `format=ciphertext` too, although it is then not in the output.
 * `kek_public_key_pem` `(string: <required>)` - Receiving KEK public key as PEM, `PUBLIC KEY` or `RSA PUBLIC KEY` (RSA, 2048, 3072, or 4096 bits).
+* `format` `(string: "byok")` - `byok` returns the whole `.byok` file as `byok_blob`. `ciphertext` returns only the wrapped key as `wrapped_key` instead (see [Output Formats](#output-formats)). An empty or `null` value means `byok`.
 
 **Response:**
 
@@ -529,6 +665,8 @@ The seed gives every account of the wallet, those already created and any create
   "kek_public_key_sha256": "<hex>"
 }
 ```
+
+With `format=ciphertext`, `wrapped_key` replaces `byok_blob`.
 
 vault-blockchain derives the private key at `m/44'/60'/0'/0/<index>`, checks that it gives the account's stored address, and wraps it exactly like an account export: PKCS#8, no `key_type`. The receiving side imports it the same way as a single-key account and does not need BIP-32, so this is the way to move a wallet account into a cloud KMS. What it receives is one plain secp256k1 key, not a wallet: each further account needs its own export.
 
