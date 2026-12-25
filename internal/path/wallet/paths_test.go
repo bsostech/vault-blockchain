@@ -19,7 +19,6 @@ package wallet
 
 import (
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/vault/sdk/framework"
@@ -46,8 +45,7 @@ func pathRegisteredOps(p *framework.Path) map[logical.Operation]bool {
 func TestPaths_registerUpdateOnWriteEndpoints(t *testing.T) {
 	t.Parallel()
 
-	var walletMu sync.Map
-	paths := Paths(&walletMu)
+	paths := Paths()
 	if len(paths) == 0 {
 		t.Fatal("expected non-empty paths.")
 	}
@@ -100,8 +98,7 @@ func TestPaths_registerUpdateOnWriteEndpoints(t *testing.T) {
 func TestPaths_batchDerivedAccounts_registersCreateUpdate(t *testing.T) {
 	t.Parallel()
 
-	var walletMu sync.Map
-	paths := Paths(&walletMu)
+	paths := Paths()
 	var batchPattern string
 	for _, p := range paths {
 		if p == nil {
@@ -126,8 +123,7 @@ func TestPaths_batchDerivedAccounts_registersCreateUpdate(t *testing.T) {
 func TestPaths_listDerivedAccounts_registersRead(t *testing.T) {
 	t.Parallel()
 
-	var walletMu sync.Map
-	for _, p := range Paths(&walletMu) {
+	for _, p := range Paths() {
 		if p == nil || !strings.HasSuffix(p.Pattern, "/accounts/?") {
 			continue
 		}

@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -476,7 +475,7 @@ func TestHandleWalletImport_invalidMnemonic(t *testing.T) {
 	s := new(logical.InmemStorage)
 	req := &logical.Request{Storage: s}
 
-	resp, err := handleWalletImport(ctx, req, walletFieldData(map[string]interface{}{
+	resp, err := makeHandleWalletImport(newWalletLocks())(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wimp",
 		"mnemonic":  "not-a-mnemonic",
 	}))
@@ -504,7 +503,7 @@ func TestHandleWalletImport_normalizesMnemonic(t *testing.T) {
 		s := new(logical.InmemStorage)
 		req := &logical.Request{Storage: s}
 
-		resp, err := handleWalletImport(ctx, req, walletFieldData(map[string]interface{}{
+		resp, err := makeHandleWalletImport(newWalletLocks())(ctx, req, walletFieldData(map[string]interface{}{
 			"wallet_id": "wnorm",
 			"mnemonic":  in,
 		}))
@@ -539,7 +538,7 @@ func TestHandleWalletImport_conflictReturns409(t *testing.T) {
 		t.Fatal("sanity: expected test mnemonic to be valid.")
 	}
 
-	resp, err := handleWalletImport(ctx, req, walletFieldData(map[string]interface{}{
+	resp, err := makeHandleWalletImport(newWalletLocks())(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wdup",
 		"mnemonic":  testMnemonic,
 	}))
@@ -550,7 +549,7 @@ func TestHandleWalletImport_conflictReturns409(t *testing.T) {
 		t.Fatal("expected response data.")
 	}
 
-	resp2, err := handleWalletImport(ctx, req, walletFieldData(map[string]interface{}{
+	resp2, err := makeHandleWalletImport(newWalletLocks())(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wdup",
 		"mnemonic":  testMnemonic,
 	}))
@@ -598,8 +597,7 @@ func TestHandleDerivedAccountCreate_autoIncrement(t *testing.T) {
 	mustPutWalletSeed(ctx, t, s, "wauto", testMnemonic)
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	handler := makeHandleDerivedAccountCreate(&walletMu)
+	handler := makeHandleDerivedAccountCreate(newWalletLocks())
 
 	// First create → index 0.
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
@@ -638,8 +636,7 @@ func TestHandleDerivedAccountCreate_missingWalletReturnsLogicalError(t *testing.
 	s := new(logical.InmemStorage)
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	handler := makeHandleDerivedAccountCreate(&walletMu)
+	handler := makeHandleDerivedAccountCreate(newWalletLocks())
 
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "nonexistent",
@@ -661,8 +658,7 @@ func TestHandleBatchDerivedAccounts_success(t *testing.T) {
 	mustPutWalletSeed(ctx, t, s, "wbatch", testMnemonic)
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	handler := makeHandleBatchDerivedAccountCreate(&walletMu)
+	handler := makeHandleBatchDerivedAccountCreate(newWalletLocks())
 
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wbatch",
@@ -708,8 +704,7 @@ func TestHandleBatchDerivedAccounts_exceedsMax(t *testing.T) {
 	mustPutWalletSeed(ctx, t, s, "wmaxb", testMnemonic)
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	handler := makeHandleBatchDerivedAccountCreate(&walletMu)
+	handler := makeHandleBatchDerivedAccountCreate(newWalletLocks())
 
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wmaxb",
@@ -736,8 +731,7 @@ func TestHandleBatchDerivedAccounts_rejectsWhenWouldExceedBIP44Range(t *testing.
 	}
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	handler := makeHandleBatchDerivedAccountCreate(&walletMu)
+	handler := makeHandleBatchDerivedAccountCreate(newWalletLocks())
 
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wspan",
@@ -767,9 +761,9 @@ func TestHandleBatchDerivedAccounts_afterSingle(t *testing.T) {
 	mustPutWalletSeed(ctx, t, s, "wmix", testMnemonic)
 	req := &logical.Request{Storage: s}
 
-	var walletMu sync.Map
-	single := makeHandleDerivedAccountCreate(&walletMu)
-	batch := makeHandleBatchDerivedAccountCreate(&walletMu)
+	locks := newWalletLocks()
+	single := makeHandleDerivedAccountCreate(locks)
+	batch := makeHandleBatchDerivedAccountCreate(locks)
 
 	resp1, err := single(ctx, req, walletFieldData(map[string]interface{}{"wallet_id": "wmix"}))
 	if err != nil || resp1 == nil || resp1.IsError() {
@@ -1026,8 +1020,7 @@ func TestHandleDerivedAccountCreate_partialWriteSelfHeals(t *testing.T) {
 	}
 	req := &logical.Request{Storage: fs}
 
-	var walletMu sync.Map
-	handler := makeHandleDerivedAccountCreate(&walletMu)
+	handler := makeHandleDerivedAccountCreate(newWalletLocks())
 
 	// First attempt: account is written but counter Put fails → handler returns error.
 	_, err := handler(ctx, req, walletFieldData(map[string]interface{}{
@@ -1076,8 +1069,7 @@ func TestHandleDerivedAccountCreate_updateOperationCreatesAccount(t *testing.T) 
 	// UpdateOperation uses the same handler; simulate it by calling the handler directly.
 	req := &logical.Request{Storage: s, Operation: logical.UpdateOperation}
 
-	var walletMu sync.Map
-	handler := makeHandleDerivedAccountCreate(&walletMu)
+	handler := makeHandleDerivedAccountCreate(newWalletLocks())
 
 	resp, err := handler(ctx, req, walletFieldData(map[string]interface{}{
 		"wallet_id": "wupdate",
