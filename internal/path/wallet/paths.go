@@ -210,7 +210,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,
@@ -298,7 +298,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"to": {
 			Type:        framework.TypeString,
-			Description: "Recipient hex address. Alias: address_to. Omit for contract creation.",
+			Description: "Recipient hex address. Alias: address_to. Omit for contract creation (data is then required); an empty value is refused.",
 		},
 		"address_to": {
 			Type:        framework.TypeString,

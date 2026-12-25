@@ -58,11 +58,12 @@ func TestTxCommonFields_valid(t *testing.T) {
 		t.Fatalf("to=%v", tx.To)
 	}
 
-	tx, err = txFieldsForTest(t, map[string]interface{}{"chain_id": "1"}).TxCommonFields()
+	// Omitting to with data is contract creation; omitted nonce and value default to 0.
+	tx, err = txFieldsForTest(t, map[string]interface{}{"chain_id": "1", "data": "0x6080"}).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tx.Nonce != 0 || tx.Value.Sign() != 0 || tx.Data != nil || tx.To != nil {
+	if tx.Nonce != 0 || tx.Value.Sign() != 0 || len(tx.Data) != 2 || tx.To != nil {
 		t.Fatalf("defaults: nonce=%d value=%v data=%x to=%v", tx.Nonce, tx.Value, tx.Data, tx.To)
 	}
 
@@ -71,6 +72,7 @@ func TestTxCommonFields_valid(t *testing.T) {
 		"chain_id": json.Number("5"),
 		"nonce":    json.Number("3"),
 		"value":    json.Number("1000000000000000000"),
+		"to":       "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
 	}).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +135,12 @@ func TestTxCommonFields_rejects(t *testing.T) {
 		"amount junk":          {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "1e18"}, "invalid amount"},
 		"amount conflicts":     {map[string]interface{}{"chain_id": "1", "value": "5", "amount": "6"}, "conflicting values for value and amount"},
 		"address_to junk":      {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0xZZ"}, "invalid address_to"},
+		"to empty":             {map[string]interface{}{"chain_id": "1", "to": "", "data": "0x6080"}, "invalid to: must not be empty"},
+		"address_to empty":     {map[string]interface{}{"chain_id": "1", "address_to": "", "data": "0x6080"}, "invalid address_to: must not be empty"},
+		"to empty, alias set":  {map[string]interface{}{"chain_id": "1", "to": "", "address_to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}, "invalid to: must not be empty"},
+		"creation no data":     {map[string]interface{}{"chain_id": "1", "value": "1"}, "contract creation without data"},
+		"creation data 0x":     {map[string]interface{}{"chain_id": "1", "data": "0x"}, "contract creation without data"},
+		"creation data blank":  {map[string]interface{}{"chain_id": "1", "data": "  "}, "contract creation without data"},
 		"address_to conflicts": {map[string]interface{}{"chain_id": "1", "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "address_to": "0x000000000000000000000000000000000000dEaD"}, "conflicting values for to and address_to"},
 	} {
 		tx, err := txFieldsForTest(t, tc.raw).TxCommonFields()
@@ -160,7 +168,7 @@ func TestTxCommonFields_pluginJSONNumbers(t *testing.T) {
 		return raw
 	}
 
-	tx, err := txFieldsForTest(t, decode(`{"chain_id": 11155111, "nonce": 3, "gas_limit": 50000, "value": 9007199254740991}`)).TxCommonFields()
+	tx, err := txFieldsForTest(t, decode(`{"chain_id": 11155111, "nonce": 3, "gas_limit": 50000, "value": 9007199254740991, "to": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}`)).TxCommonFields()
 	if err != nil {
 		t.Fatal(err)
 	}
