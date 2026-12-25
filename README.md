@@ -72,7 +72,7 @@ path "blockchain/accounts/{{identity.entity.name}}/*" {
 }
 ```
 
-The policies in `configs/` are examples; adjust them to your deployment. The master token registers users, so we recommend limiting it to what registration needs:
+The policies in `configs/` are examples; adjust them to your deployment. The master token registers users, so we recommend limiting the policies it can give:
 
 ```hcl
 path "auth/userpass/users/*" {
@@ -84,29 +84,36 @@ path "auth/userpass/users/*" {
     }
 }
 
-path "identity/entity-alias" {
-    capabilities = [ "read", "update" ]
-    denied_parameters = {
-        "id" = []
-    }
-}
-
 path "identity/entity" {
     capabilities = [ "read", "update" ]
     allowed_parameters = {
         "*"        = []
         "policies" = ["blockchain_user"]
     }
-    denied_parameters = {
-        "id" = []
-    }
 }
 ```
 
-This lets it grant only `blockchain_user` (change the value if your user policy has another name), and refuses `id`, so it cannot rename an existing entity or repoint an existing alias. Even then, the master token is sensitive:
+This lets it grant only `blockchain_user` (change the value if your user policy has another name).
 
-* It can attach a userpass login it creates to an entity that has no userpass login yet. Create every user's userpass login at registration, and grant `blockchain_byok` as a token policy of the operator's login (userpass user or auth role), not on an entity or group.
-* It can import a mnemonic it knows under a name not yet registered.
+For stronger isolation between users, scope the user policy by userpass username instead of entity name. Only the holder of the password can log in as that username, so keys stay tied to that login even if identity records are changed:
+
+```hcl
+path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
+    capabilities = [ "create", "read", "update", "list" ]
+}
+
+path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
+    capabilities = [ "create", "read", "update", "list" ]
+}
+```
+
+Replace `<userpass_accessor>` with your userpass mount accessor from `vault auth list`.
+
+The master token manages identities, so keep it with the registration service only:
+
+* It can update or disable entities.
+* It can attach a userpass login it creates to an entity that has no userpass login. Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
+* It can import a mnemonic under a name not yet registered.
 
 ---
 
@@ -134,14 +141,14 @@ No parameters.
 
 * `wallet_id` `(string: <required>)` - Logical wallet identifier in the path.
 
-**Response:** `{ "wallet_id": "alice" }`
+**Response:** `{ "wallet_id": "alice" }`. If `wallet_id` already has a wallet, the request is refused with `409` `wallet_id already exists`.
 
 ##### `POST blockchain/wallets/:wallet_id/import`
 
 * `wallet_id` `(string: <required>)` - Logical wallet identifier in the path.
 * `mnemonic` `(string: <required>)` - BIP-39 mnemonic phrase (English wordlist). It is NFKD-normalized (as BIP-39 requires), lowercased, and its words are joined with single spaces before it is validated and stored, so a phrase pasted with a trailing newline, extra spaces, capitals, ligatures, or full-width letters gives the same addresses as MetaMask or ethers.js.
 
-**Response:** `{ "wallet_id": "alice" }`
+**Response:** `{ "wallet_id": "alice" }`. If `wallet_id` already has a wallet, the request is refused with `409` `wallet_id already exists`.
 
 ### Derived Accounts
 
