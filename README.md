@@ -277,7 +277,7 @@ Signs a 32-byte hash the caller has already computed. See [Sign Hash](#sign-hash
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES). A missing or empty value, missing `0x` prefix, odd length, or non-hex character is rejected with `400`.
 
 **Response:** `{ "ciphertext": "0x..." }`
 
@@ -285,7 +285,7 @@ Signs a 32-byte hash the caller has already computed. See [Sign Hash](#sign-hash
 
 * `wallet_id` `(string: <required>)` - Wallet identifier in the path.
 * `index` `(string: <required>)` - BIP-44 address index in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES). Bad hex, or a ciphertext that was modified, truncated, or encrypted to a different key, is rejected with `400`.
 
 **Response:** `{ "plaintext": "0x..." }`
 
@@ -463,14 +463,14 @@ Keep the templated name. Vault merges every policy attached to a token and uses 
 ##### `POST blockchain/accounts/:name/encrypt`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex plaintext to encrypt (ECIES). A missing or empty value, missing `0x` prefix, odd length, or non-hex character is rejected with `400`.
 
 **Response:** `{ "ciphertext": "0x..." }`
 
 ##### `POST blockchain/accounts/:name/decrypt`
 
 * `name` `(string: <required>)` - Logical account name in the path.
-* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES).
+* `data` `(string: <required>)` - 0x-prefixed hex ciphertext to decrypt (ECIES). Bad hex, or a ciphertext that was modified, truncated, or encrypted to a different key, is rejected with `400`.
 
 **Response:** `{ "plaintext": "0x..." }`
 

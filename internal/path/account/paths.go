@@ -246,7 +246,7 @@ func handleSingleKeyEncrypt(ctx context.Context, req *logical.Request, data *fra
 	}
 	dataBytes, err := hexutil.Decode(dataToEncrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode plaintext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	publicKeyECIES, err := acct.GetPublicKeyECIES()
 	if err != nil {
@@ -301,7 +301,7 @@ func handleSingleKeyDecrypt(ctx context.Context, req *logical.Request, data *fra
 	}
 	dataBytes, err := hexutil.Decode(dataToDecrypt)
 	if err != nil {
-		return nil, fmt.Errorf("decode ciphertext hex: %w", err)
+		return logical.ErrorResponse("decode data hex: %s", err), nil
 	}
 	ecdsaKey, err := acct.GetPrivateKeyECDSA()
 	if err != nil {
@@ -311,7 +311,9 @@ func handleSingleKeyDecrypt(ctx context.Context, req *logical.Request, data *fra
 	privateKeyECIES := ecies.ImportECDSA(ecdsaKey)
 	plainText, err := ethutil.DecryptECIES(privateKeyECIES, dataBytes)
 	if err != nil {
-		return nil, fmt.Errorf("ecies decrypt: %w", err)
+		// The key loaded fine, so a failure here comes from the ciphertext: modified, truncated, or encrypted
+		// to a different key.
+		return logical.ErrorResponse("decrypt failed: the ciphertext is malformed, was modified, or was encrypted to a different key"), nil
 	}
 	return &logical.Response{
 		Data: map[string]interface{}{

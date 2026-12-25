@@ -198,6 +198,61 @@ func TestHandleWalletEncryptDecrypt_roundTrip(t *testing.T) {
 	}
 }
 
+// TestHandleWalletEncryptDecrypt_badInputIs400 verifies that input the client got wrong (bad hex, a modified or
+// truncated ciphertext, one encrypted to another key) is a 400 logical error, not a 500.
+func TestHandleWalletEncryptDecrypt_badInputIs400(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := new(logical.InmemStorage)
+	mustPutWalletSeed(ctx, t, s, "wbad", testMnemonic)
+	_ = mustPutDerivedAccount(ctx, t, s, "wbad", "0", testMnemonic)
+	_ = mustPutDerivedAccount(ctx, t, s, "wbad", "1", testMnemonic)
+	req := &logical.Request{Storage: s}
+
+	encrypt := func(index string) string {
+		resp, err := handleWalletEncrypt(ctx, req, walletFieldData(map[string]interface{}{
+			"wallet_id": "wbad", "index": index, "data": hexutil.Encode([]byte("secret")),
+		}))
+		if err != nil || resp == nil || resp.IsError() {
+			t.Fatalf("encrypt: %v %v", err, resp)
+		}
+		return resp.Data["ciphertext"].(string)
+	}
+	ct := encrypt("0")
+	modified := []byte(ct)
+	if modified[len(modified)-1] == '0' {
+		modified[len(modified)-1] = '1'
+	} else {
+		modified[len(modified)-1] = '0'
+	}
+
+	for name, tc := range map[string]struct {
+		handler framework.OperationFunc
+		data    string
+	}{
+		"encrypt bad hex":         {handleWalletEncrypt, "0xzz"},
+		"encrypt no 0x":           {handleWalletEncrypt, "68656c6c6f"},
+		"encrypt empty":           {handleWalletEncrypt, ""},
+		"decrypt bad hex":         {handleWalletDecrypt, "0xzz"},
+		"decrypt empty":           {handleWalletDecrypt, ""},
+		"decrypt modified":        {handleWalletDecrypt, string(modified)},
+		"decrypt truncated":       {handleWalletDecrypt, ct[:40]},
+		"decrypt for another key": {handleWalletDecrypt, encrypt("1")},
+	} {
+		resp, err := tc.handler(ctx, req, walletFieldData(map[string]interface{}{
+			"wallet_id": "wbad", "index": "0", "data": tc.data,
+		}))
+		if err != nil {
+			t.Errorf("%s: err=%v want a 400 logical error, not a 500.", name, err)
+			continue
+		}
+		if resp == nil || !resp.IsError() {
+			t.Errorf("%s: resp=%v want a logical error.", name, resp)
+		}
+	}
+}
+
 // TestHandleWalletSignEIP712_recoversAddress verifies EIP-712 signature recovers the derived address.
 func TestHandleWalletSignEIP712_recoversAddress(t *testing.T) {
 	t.Parallel()
