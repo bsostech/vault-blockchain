@@ -231,7 +231,7 @@ func walletSignTxType0Fields() map[string]*framework.FieldSchema {
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"gas_price": {
 			Type:        framework.TypeString,
@@ -319,7 +319,7 @@ func walletSignTxEIP1559Fields() map[string]*framework.FieldSchema {
 		},
 		"data": {
 			Type:        framework.TypeString,
-			Description: "Transaction calldata hex. Optional; default empty.",
+			Description: "Transaction calldata hex, or the contract bytecode when to is omitted. Required for contract creation; otherwise optional, default empty.",
 		},
 		"max_fee_per_gas": {
 			Type:        framework.TypeString,

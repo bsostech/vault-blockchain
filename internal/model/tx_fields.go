@@ -55,7 +55,9 @@ var errContractCreationWithoutData = errors.New("contract creation without data:
 // A field that is present must be valid: a malformed number is an error instead of a panic or a silent 0, and
 // a malformed address is an error instead of the zero address. Omitting nonce means 0, omitting value means 0,
 // and omitting to means contract creation, which then requires data. An empty to is an error, not contract
-// creation, since it more likely comes from a client that failed to fill in the recipient.
+// creation, since it more likely comes from a client that failed to fill in the recipient. Only to and its
+// alias treat a sent "" as an error: for the other fields "" still means omitted, because a wrong default
+// there cannot send value to a contract nobody controls.
 func (f *FieldDataWrapper) TxCommonFields() (*TxCommonFields, error) {
 	chainID, err := f.MustGetBigIntAny("chain_id", "chainID")
 	if err != nil {
@@ -118,7 +120,7 @@ func (f *FieldDataWrapper) optionalAddressAny(keys ...string) (*common.Address, 
 		}
 		s := f.GetString(k, "")
 		if s == "" {
-			return nil, fmt.Errorf("invalid %s: must not be empty; omit to and address_to for contract creation", k)
+			return nil, fmt.Errorf("invalid %s: must not be empty; omit the field instead", k)
 		}
 		addr, err := ethutil.ParseAddress(s)
 		if err != nil {

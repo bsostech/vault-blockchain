@@ -63,7 +63,8 @@ var badSignTxInputs = map[string]map[string]interface{}{
 	"to bad checksum":           {"to": "0x70997970c51812dc3A010C7d01b50e0d17dc79C8"},
 	"address_to junk":           {"address_to": "0xZZZZ"},
 	"to empty":                  {"to": ""},
-	"address_to empty":          {"address_to": ""},
+	"address_to empty, to set":  {"address_to": ""},
+	"address_to empty alone":    {"to": omitted{}, "address_to": ""},
 	"creation without data":     {"to": omitted{}},
 	"creation with data 0x":     {"to": omitted{}, "data": "0x"},
 	// Vault turns null into the field default and true/false into "1"/"0" before the handler sees them.
