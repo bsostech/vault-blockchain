@@ -1,12 +1,17 @@
+# Replace <userpass_accessor> with your userpass mount accessor from `vault auth list`, for example
+# auth_userpass_1a2b3c4d. The rules bind each user to their userpass username, which only the
+# holder of the password can log in as. Do not use {{identity.entity.name}}: entity names can be
+# changed by any token that can write identity/entity.
+
 path "identity/lookup/entity" {
     capabilities = [ "create", "read", "update" ]
 }
 
-path "blockchain/wallets/{{identity.entity.name}}/*" {
+path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
     capabilities = [ "create", "read", "update", "list" ]
 }
 
-path "blockchain/accounts/{{identity.entity.name}}/*" {
+path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
     capabilities = [ "create", "read", "update", "list" ]
 }
 
@@ -16,21 +21,21 @@ path "blockchain/accounts/{{identity.entity.name}}/*" {
 # takes the content and signs its Keccak-256 with no prefix, which is how transaction and EIP-712
 # hashes are formed, and Vault does not check what that content is. To withhold arbitrary signing,
 # uncomment the rules for both. Denying sign-hash alone is not enough. They are more specific than
-# the rules above, so they win. Keep {{identity.entity.name}}: a rule written with + in its place
-# is less specific than the rules above and does not deny anything.
+# the rules above, so they win. Keep the templated name: a rule written with + in its place is
+# less specific than the rules above and does not deny anything.
 #
-# path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign" {
+# path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/accounts/+/sign" {
 #     capabilities = [ "deny" ]
 # }
 #
-# path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign-hash" {
+# path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/accounts/+/sign-hash" {
 #     capabilities = [ "deny" ]
 # }
 #
-# path "blockchain/accounts/{{identity.entity.name}}/sign" {
+# path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/sign" {
 #     capabilities = [ "deny" ]
 # }
 #
-# path "blockchain/accounts/{{identity.entity.name}}/sign-hash" {
+# path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/sign-hash" {
 #     capabilities = [ "deny" ]
 # }

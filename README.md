@@ -23,20 +23,19 @@ make build-local
 ## HCL Policies
 
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
-Each user token is bound to a Vault identity, so it can only operate keys under that identity.
+Each user token is bound to its userpass username, so it can only operate keys under that name.
+
+The master token belongs to the registration service. It creates userpass users and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login.
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
 path "auth/userpass/users/*" {
     capabilities = [ "create" ]
-}
-
-path "identity/entity-alias" {
-    capabilities = [ "read", "update" ]
-}
-
-path "identity/entity" {
-    capabilities = [ "read", "update" ]
+    allowed_parameters = {
+        "*"              = []
+        "token_policies" = [ "blockchain_user" ]
+        "policies"       = [ "blockchain_user" ]
+    }
 }
 
 path "blockchain/wallets/" {
@@ -50,10 +49,6 @@ path "blockchain/accounts/" {
 path "blockchain/wallets/+/create" {
     capabilities = [ "create", "update" ]
 }
-
-path "blockchain/wallets/+/import" {
-    capabilities = [ "create", "update" ]
-}
 ```
 
 ```hcl
@@ -62,58 +57,31 @@ path "identity/lookup/entity" {
     capabilities = [ "create", "read", "update" ]
 }
 
-path "blockchain/wallets/{{identity.entity.name}}/*" {
-    capabilities = [ "create", "read", "update", "list" ]
-}
-
-# Optional: single-key account mode scoped to the Vault identity name.
-path "blockchain/accounts/{{identity.entity.name}}/*" {
-    capabilities = [ "create", "read", "update", "list" ]
-}
-```
-
-The policies in `configs/` are examples; adjust them to your deployment. The master token registers users, so we recommend limiting the policies it can give:
-
-```hcl
-path "auth/userpass/users/*" {
-    capabilities = [ "create" ]
-    allowed_parameters = {
-        "*"              = []
-        "token_policies" = ["blockchain_user"]
-        "policies"       = ["blockchain_user"]
-    }
-}
-
-path "identity/entity" {
-    capabilities = [ "read", "update" ]
-    allowed_parameters = {
-        "*"        = []
-        "policies" = ["blockchain_user"]
-    }
-}
-```
-
-This lets it grant only `blockchain_user` (change the value if your user policy has another name).
-
-For stronger isolation between users, scope the user policy by userpass username instead of entity name. Only the holder of the password can log in as that username, so keys stay tied to that login even if identity records are changed:
-
-```hcl
 path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
     capabilities = [ "create", "read", "update", "list" ]
 }
 
+# Optional: single-key account mode scoped to the userpass username.
 path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*" {
     capabilities = [ "create", "read", "update", "list" ]
 }
 ```
 
-Replace `<userpass_accessor>` with your userpass mount accessor from `vault auth list`.
+Replace `<userpass_accessor>` with your userpass mount accessor from `vault auth list` (for example `auth_userpass_1a2b3c4d`) before writing the user policy. If you leave it in, the policy grants nothing.
 
-The master token manages identities, so keep it with the registration service only:
+The policies in `configs/` are examples; adjust them to your deployment. If your user policy has another name, change `blockchain_user` in the master policy to match.
 
-* It can update or disable entities.
-* It can attach a userpass login it creates to an entity that has no userpass login. Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
-* It can import a mnemonic under a name not yet registered.
+Why the policies are written this way:
+
+* The user policy uses the userpass username (`identity.entity.aliases.<userpass_accessor>.name`), not the entity name (`identity.entity.name`). Only the holder of the password can log in as a userpass username, and none of these policies can rename an alias.
+* The master policy has no `identity/*` paths. A token that can write `identity/entity` or `identity/entity-alias` can rename another user's entity or alias, or move their alias, and then use a login it created to sign with that user's keys. Vault policies cannot limit those writes to new records only, so `allowed_parameters` or `denied_parameters` on them do not prevent it.
+* `allowed_parameters` limits `token_policies` and `policies` to `blockchain_user`. Without it, the master token can create a user with `blockchain_byok` or any other policy and log in as that user.
+* `create` alone does not cover existing users, so the master token cannot change a user's password or policies, or delete or read them.
+* The master token cannot import a mnemonic. If it could, it would know the seed of a wallet it imports under a name that a user registers later. Users import their own mnemonics under their own name.
+
+The master token can still register a username that no userpass user has yet, and that user gets the keys already stored under that name. Keep keys that are not owned by a userpass user, and keys of deleted users, under names the registration service will not register.
+
+Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
 
 ---
 
@@ -462,24 +430,24 @@ Every key this plugin signs with lives in Vault storage: generated or imported s
 Both are separate paths, so a policy can grant or deny them on their own. The policy in `configs/blockchain_user.hcl` grants every path under the user's own wallets and accounts, `sign` and `sign-hash` included. To withhold them, add these `deny` rules, either to that policy (they are in it, commented out) or to another policy attached to the same token:
 
 ```hcl
-path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign" {
+path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/accounts/+/sign" {
     capabilities = [ "deny" ]
 }
 
-path "blockchain/wallets/{{identity.entity.name}}/accounts/+/sign-hash" {
+path "blockchain/wallets/{{identity.entity.aliases.<userpass_accessor>.name}}/accounts/+/sign-hash" {
     capabilities = [ "deny" ]
 }
 
-path "blockchain/accounts/{{identity.entity.name}}/sign" {
+path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/sign" {
     capabilities = [ "deny" ]
 }
 
-path "blockchain/accounts/{{identity.entity.name}}/sign-hash" {
+path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/sign-hash" {
     capabilities = [ "deny" ]
 }
 ```
 
-Keep the templated name. Vault merges every policy attached to a token and uses the most specific matching rule, and a rule whose first wildcard comes earlier is less specific. `blockchain/accounts/+/sign-hash` loses to `blockchain/accounts/{{identity.entity.name}}/*`, so a `deny` written with `+` in place of the name does not take effect.
+Keep the templated name. Vault merges every policy attached to a token and uses the most specific matching rule, and a rule whose first wildcard comes earlier is less specific. `blockchain/accounts/+/sign-hash` loses to `blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*`, so a `deny` written with `+` in place of the name does not take effect.
 
 ### Sign EIP-712
 
@@ -601,7 +569,7 @@ Both formats wrap the key the same way; `ciphertext` only leaves out the envelop
 
 Export copies the key: the account is unchanged. Compare `kek_public_key_sha256` with the fingerprint shown by the receiving side to confirm the public key was not replaced before it reached you.
 
-Export returns the account's private key wrapped for whatever public key the caller supplies, so it must only be granted to trusted operators. It is deliberately under `byok/export/` and not under `accounts/`: the `accounts/<entity>/*` wildcard in `configs/blockchain_user.hcl` therefore does not cover it, and no deny rule is needed. `configs/blockchain_byok.hcl` is a policy for the operators who may use it. If you wrote your own policies, make sure none of them grants `blockchain/byok/*`.
+Export returns the account's private key wrapped for whatever public key the caller supplies, so it must only be granted to trusted operators. It is deliberately under `byok/export/` and not under `accounts/`: the `accounts/<username>/*` wildcard in `configs/blockchain_user.hcl` therefore does not cover it, and no deny rule is needed. `configs/blockchain_byok.hcl` is a policy for the operators who may use it. If you wrote your own policies, make sure none of them grants `blockchain/byok/*`.
 
 | HTTP | Error | Cause |
 | ---- | ----- | ----- |
@@ -636,7 +604,7 @@ The receiving side unwraps the seed as a 64-byte generic secret. That alone does
 
 Export copies the seed: the wallet and its accounts in vault-blockchain are unchanged. Compare `kek_public_key_sha256` with the fingerprint shown by the receiving side, as for an account export.
 
-The seed gives every account of the wallet, those already created and any created later, so this endpoint is even more sensitive than account export and must only be granted to trusted operators. Like account export it is under `byok/export/`, not under `wallets/`, so the `wallets/<entity>/*` wildcard in `configs/blockchain_user.hcl` does not cover it: users cannot export their own wallets. `configs/blockchain_byok.hcl` grants it to operators. If you wrote your own policies, make sure none of them grants `blockchain/byok/*`.
+The seed gives every account of the wallet, those already created and any created later, so this endpoint is even more sensitive than account export and must only be granted to trusted operators. Like account export it is under `byok/export/`, not under `wallets/`, so the `wallets/<username>/*` wildcard in `configs/blockchain_user.hcl` does not cover it: users cannot export their own wallets. `configs/blockchain_byok.hcl` grants it to operators. If you wrote your own policies, make sure none of them grants `blockchain/byok/*`.
 
 | HTTP | Error | Cause |
 | ---- | ----- | ----- |
