@@ -65,7 +65,7 @@ path "blockchain/accounts/{{identity.entity.aliases.<userpass_accessor>.name}}/*
 
 Replace `<userpass_accessor>` with your userpass mount accessor from `vault auth list` (for example `auth_userpass_1a2b3c4d`) before writing the user policy. If you leave it in, the policy grants nothing.
 
-The policies in `configs/` are examples; adjust them to your deployment. If your user policy has another name, change `blockchain_user` in the master policy to match.
+The policies in `configs/` are examples; adjust them to your deployment. If your user policy has another name, change `blockchain_user` in the master policy to match. `scripts/e2e_policies.sh` checks them against a throwaway dev server: `VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=root bash scripts/e2e_policies.sh`.
 
 Why the policies are written this way:
 
@@ -82,15 +82,98 @@ Rules that keep the prefix meaningful:
 * Do not delete a `u-` userpass user while keys remain under their name. The master token could register the name again and get those keys.
 * If your user policy has another name or you want another prefix, change `configs/blockchain_master.hcl` to match.
 
-#### Migrating users registered without the prefix
+#### Migrating an existing deployment
 
-Earlier versions of this policy let the master token register any name, so existing users may have names without `u-`. Their keys are under those names, and the plugin cannot rename or move wallets and accounts (a mnemonic is never returned, and a wallet ID is part of its storage path). We recommend keeping them as they are:
+Earlier versions of these policies let the master token write `identity/entity` and `identity/entity-alias`, register any name with any policy, and import mnemonics, and the user policy bound keys to the entity name. A master token that was misused or leaked could have taken over users' keys in those ways. Do the steps below as root or an admin, in order: the new user policy takes effect on each user's next request, so check the names before you write it. Set `ACC` to your userpass mount accessor (`vault auth list`).
 
-1. List the userpass users (`vault list auth/userpass/users`) and the wallets and accounts (`vault list blockchain/wallets/`, `vault list blockchain/accounts/`). Every name without `u-` that holds keys belongs either to an existing userpass user or to the service.
-2. For each userpass user without the prefix, check that their entity alias name equals the username (`vault write identity/lookup/entity alias_name=<name> alias_mount_accessor=<userpass_accessor>`). The user policy binds by alias name, so those users keep their keys after the policy change. Earlier versions created entities and aliases through the master token, so also check that no alias was renamed or moved.
-3. Keep those userpass users. The master token can no longer register names without the prefix, so it cannot take them over, but if one is deleted, only root or an admin can register the name again; treat it like a service name.
-4. Check that no existing userpass user has a policy other than the user policy unless an admin gave it on purpose, and that no entity or group carries policies.
-5. Register new users with the prefix. If a user must move to a `u-` name, register the new name and have them create a new wallet and move their funds on chain; the old keys stay under the old name.
+1. **Take stock.** List the userpass users and the names that hold keys:
+
+   ```bash
+   vault list auth/userpass/users
+   vault list blockchain/wallets/
+   vault list blockchain/accounts/
+   ```
+
+   Every name that holds keys should belong to a userpass user or to the service.
+
+2. **Check that each user's keys are under their username.** The old user policy used the entity name, the new one uses the userpass alias name, which is the username. The registration flow named both the same, so for most users nothing changes. This lists users whose entity has another name that holds keys:
+
+   ```bash
+   KEYS="$( { vault list -format=json blockchain/wallets/; vault list -format=json blockchain/accounts/; } 2>/dev/null | jq -s 'add // []')"
+   for u in $(vault list -format=json auth/userpass/users | jq -r '.[]'); do
+     e="$(vault write -format=json identity/lookup/entity alias_name="$u" alias_mount_accessor="$ACC" | jq -r '.data.name // empty')"
+     if [ -n "$e" ] && [ "$e" != "$u" ] && printf '%s' "$KEYS" | jq -e --arg e "$e" 'index($e) != null' >/dev/null; then
+       echo "$u: keys under entity name $e"
+     fi
+   done
+   ```
+
+   For each user listed, first find out why the names differ (step 3): a renamed entity can mean a takeover. If the keys do belong to that user, the new policy no longer reaches them, and the plugin cannot rename wallets or accounts. Give that user a policy for the old name:
+
+   ```bash
+   vault policy write legacy-<username> - <<'HCL'
+   path "blockchain/wallets/<entity name>/*" {
+       capabilities = [ "create", "read", "update", "list" ]
+   }
+   path "blockchain/accounts/<entity name>/*" {
+       capabilities = [ "create", "read", "update", "list" ]
+   }
+   HCL
+   vault write auth/userpass/users/<username>/policies token_policies=blockchain_user,legacy-<username>
+   ```
+
+3. **Audit what the master token may have done.**
+
+   * Users with a policy other than the user policy. Any that an admin did not give on purpose (for example `blockchain_byok` to an operator) were not created by the registration flow:
+
+     ```bash
+     for u in $(vault list -format=json auth/userpass/users | jq -r '.[]'); do
+       vault read -format=json "auth/userpass/users/$u" |
+         jq -c --arg u "$u" '{user: $u, policies: ((.data.token_policies // []) + (.data.policies // []) | unique)} | select(.policies != ["blockchain_user"])'
+     done
+     ```
+
+   * Entities and groups that carry policies, disabled entities, entities with no userpass login, and entities or aliases changed after they were created. A policy on an entity or group applies to every token of its members. A change time later than the creation time is only a hint: the old registration flow wrote the entity and then its alias.
+
+     ```bash
+     for id in $(vault list -format=json identity/entity/id | jq -r '.[]'); do
+       vault read -format=json "identity/entity/id/$id" | jq -c --arg acc "$ACC" '.data
+         | {id, name, policies, disabled, created: .creation_time, updated: .last_update_time,
+            userpass: [.aliases[] | select(.mount_accessor == $acc) | {name, created: .creation_time, updated: .last_update_time}]}
+         | select((.policies | length) > 0 or .disabled or (.userpass | length) == 0
+                  or .updated != .created or any(.userpass[]; .updated != .created))'
+     done
+     for id in $(vault list -format=json identity/group/id 2>/dev/null | jq -r '.[]'); do
+       vault read -format=json "identity/group/id/$id" | jq -c '.data | {name, policies, member_entity_ids, member_group_ids} | select((.policies | length) > 0)'
+     done
+     ```
+
+   * If an audit device was enabled, its log is the only record of what the master token wrote, including wallets it imported: the plugin does not record whether a wallet was created or imported. Policy names and paths are not HMAC'd, so with a file audit device:
+
+     ```bash
+     # Identity writes, user registrations and imports by the master token
+     jq -c 'select(.type == "response" and (.auth.policies // [] | index("blockchain_master"))
+                   and (.request.path | test("^identity/|^auth/userpass/users/|/import$")))
+            | {time, path: .request.path, op: .request.operation, error}' audit.log
+     # Every BYOK export, by login
+     jq -c 'select(.type == "response" and (.request.path | startswith("blockchain/byok/export/")))
+            | {time, path: .request.path, who: .auth.display_name, error}' audit.log
+     ```
+
+   Remove what you find: reset a user's policies with `vault write auth/userpass/users/<username>/policies token_policies=blockchain_user` or delete the user, clear policies with `vault write identity/entity/id/<id> policies=""` (`identity/group/id/<id>` for groups), and revoke the tokens a login already has with `vault token revoke -mode=path auth/userpass/login/<username>`. Treat a wallet the master token imported as known to whoever held the token: create a new wallet and move its funds on chain.
+
+4. **Keep users registered without the prefix.** Their keys are under their current names, and the plugin cannot rename or move wallets and accounts (a mnemonic is never returned, and a wallet ID is part of its storage path). The new master policy cannot register names without `u-`, so it cannot take these users over. Do not delete them while keys remain under their names; if one is deleted, treat the name like a service name. Register new users with the prefix. If a user must move to a `u-` name, register the new name and have them create a new wallet and move their funds on chain; the old keys stay under the old name.
+
+5. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, names without `u-`, policies other than `blockchain_user`, and wallet create and import all return `403`.
+
+   ```bash
+   sed "s/<userpass_accessor>/$ACC/g" configs/blockchain_user.hcl | vault policy write blockchain_user -
+   vault policy write blockchain_master configs/blockchain_master.hcl
+   ```
+
+   Existing master and user tokens follow the new policies on their next request.
+
+6. **Replace the master token if it may have leaked** or step 3 found anything. Create a new one for the registration service (`vault token create -policy=blockchain_master`, or through the auth method the service uses), switch the service to it, then revoke the old one with `vault token revoke -accessor <accessor>`.
 
 Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
 
