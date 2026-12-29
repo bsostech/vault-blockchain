@@ -1,7 +1,8 @@
 # Replace <userpass_accessor> with your userpass mount accessor from `vault auth list`, for example
 # auth_userpass_1a2b3c4d. The rules bind each user to their userpass username, which only the
 # holder of the password can log in as. Do not use {{identity.entity.name}}: entity names can be
-# changed by any token that can write identity/entity.
+# changed by any token that can write identity/entity. Users registered by the master token
+# have names starting with u-, so their keys are under wallets/u-<name>/ and accounts/u-<name>/.
 
 path "identity/lookup/entity" {
     capabilities = [ "create", "read", "update" ]

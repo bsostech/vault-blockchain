@@ -25,11 +25,11 @@ make build-local
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
 Each user token is bound to its userpass username, so it can only operate keys under that name.
 
-The master token belongs to the registration service. It creates userpass users and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login.
+The master token belongs to the registration service. It creates userpass users whose names start with `u-` and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login. Users create their own wallets and accounts after they log in, under their own name (`wallets/u-<name>/...`, `accounts/u-<name>/...`).
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
-path "auth/userpass/users/*" {
+path "auth/userpass/users/u-*" {
     capabilities = [ "create" ]
     allowed_parameters = {
         "*"              = []
@@ -44,10 +44,6 @@ path "blockchain/wallets/" {
 
 path "blockchain/accounts/" {
     capabilities = [ "list" ]
-}
-
-path "blockchain/wallets/+/create" {
-    capabilities = [ "create", "update" ]
 }
 ```
 
@@ -76,10 +72,25 @@ Why the policies are written this way:
 * The user policy uses the userpass username (`identity.entity.aliases.<userpass_accessor>.name`), not the entity name (`identity.entity.name`). Only the holder of the password can log in as a userpass username, and none of these policies can rename an alias.
 * The master policy has no `identity/*` paths. A token that can write `identity/entity` or `identity/entity-alias` can rename another user's entity or alias, or move their alias, and then use a login it created to sign with that user's keys. Vault policies cannot limit those writes to new records only, so `allowed_parameters` or `denied_parameters` on them do not prevent it.
 * `allowed_parameters` limits `token_policies` and `policies` to `blockchain_user`. Without it, the master token can create a user with `blockchain_byok` or any other policy and log in as that user.
+* Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can only register names starting with `u-`, so it cannot register `treasury` or any other name used for keys that no user owns. Userpass stores names in lower case, so `U-name` becomes `u-name` and stays under the prefix.
 * `create` alone does not cover existing users, so the master token cannot change a user's password or policies, or delete or read them.
-* The master token cannot import a mnemonic. If it could, it would know the seed of a wallet it imports under a name that a user registers later. Users import their own mnemonics under their own name.
+* The master token cannot create or import wallets. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. A rule for `wallets/u-*` would also grant signing with every `u-` wallet, and a rule for `wallets/+/create` cannot be limited to `u-` names, so users create and import their own wallets.
 
-The master token can still register a username that no userpass user has yet, and that user gets the keys already stored under that name. Keep keys that are not owned by a userpass user, and keys of deleted users, under names the registration service will not register.
+Rules that keep the prefix meaningful:
+
+* Do not use names starting with `u-` for wallets or accounts that no user owns.
+* Do not delete a `u-` userpass user while keys remain under their name. The master token could register the name again and get those keys.
+* If your user policy has another name or you want another prefix, change `configs/blockchain_master.hcl` to match.
+
+#### Migrating users registered without the prefix
+
+Earlier versions of this policy let the master token register any name, so existing users may have names without `u-`. Their keys are under those names, and the plugin cannot rename or move wallets and accounts (a mnemonic is never returned, and a wallet ID is part of its storage path). We recommend keeping them as they are:
+
+1. List the userpass users (`vault list auth/userpass/users`) and the wallets and accounts (`vault list blockchain/wallets/`, `vault list blockchain/accounts/`). Every name without `u-` that holds keys belongs either to an existing userpass user or to the service.
+2. For each userpass user without the prefix, check that their entity alias name equals the username (`vault write identity/lookup/entity alias_name=<name> alias_mount_accessor=<userpass_accessor>`). The user policy binds by alias name, so those users keep their keys after the policy change. Earlier versions created entities and aliases through the master token, so also check that no alias was renamed or moved.
+3. Keep those userpass users. The master token can no longer register names without the prefix, so it cannot take them over, but if one is deleted, only root or an admin can register the name again; treat it like a service name.
+4. Check that no existing userpass user has a policy other than the user policy unless an admin gave it on purpose, and that no entity or group carries policies.
+5. Register new users with the prefix. If a user must move to a `u-` name, register the new name and have them create a new wallet and move their funds on chain; the old keys stay under the old name.
 
 Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
 

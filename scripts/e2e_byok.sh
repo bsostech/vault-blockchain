@@ -133,8 +133,8 @@ root PUT "sys/policies/acl/blockchain-user" "$(sed "s/<userpass_accessor>/$ACCES
 expect_status "write configs/blockchain_user.hcl as policy blockchain-user" 204
 
 PASSWORD="$(openssl rand -hex 16)"
-ALICE="alice$RUN"
-BOB="bob$RUN"
+ALICE="u-alice$RUN" # users registered by the master token have the u- prefix
+BOB="u-bob$RUN"
 make_user() { # make_user USER POLICY. Vault creates the entity and alias on first login.
 	root POST "auth/userpass/users/$1" "$(jq -n --arg p "$PASSWORD" --arg pol "$2" '{password:$p,token_policies:$pol}')"
 }
