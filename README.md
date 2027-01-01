@@ -25,11 +25,11 @@ make build-local
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
 Each user token is bound to its userpass username, so it can only operate keys under that name.
 
-The master token belongs to the registration service. It creates userpass users whose names start with `u-` and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login. Users create their own wallets and accounts after they log in, under their own name (`wallets/u-<name>/...`, `accounts/u-<name>/...`).
+The master token belongs to the registration service. It creates userpass users and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login. Users create their own wallets and accounts after they log in, under their own username.
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
-path "auth/userpass/users/u-*" {
+path "auth/userpass/users/*" {
     capabilities = [ "create" ]
     allowed_parameters = {
         "*"              = []
@@ -72,15 +72,10 @@ Why the policies are written this way:
 * The user policy uses the userpass username (`identity.entity.aliases.<userpass_accessor>.name`), not the entity name (`identity.entity.name`). Only the holder of the password can log in as a userpass username, and none of these policies can rename an alias.
 * The master policy has no `identity/*` paths. A token that can write `identity/entity` or `identity/entity-alias` can rename another user's entity or alias, or move their alias, and then use a login it created to sign with that user's keys. Vault policies cannot limit those writes to new records only, so `allowed_parameters` or `denied_parameters` on them do not prevent it.
 * `allowed_parameters` limits `token_policies` and `policies` to `blockchain_user`. Without it, the master token can create a user with `blockchain_byok` or any other policy and log in as that user.
-* Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can only register names starting with `u-`, so it cannot register `treasury` or any other name used for keys that no user owns. Userpass stores names in lower case, so `U-name` becomes `u-name` and stays under the prefix.
 * `create` alone does not cover existing users, so the master token cannot change a user's password or policies, or delete or read them.
-* The master token cannot create or import wallets. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. A rule for `wallets/u-*` would also grant signing with every `u-` wallet, and a rule for `wallets/+/create` cannot be limited to `u-` names, so users create and import their own wallets.
+* The master token cannot create or import wallets. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. Users create and import their own wallets under their own name.
 
-Rules that keep the prefix meaningful:
-
-* Do not use names starting with `u-` for wallets or accounts that no user owns.
-* Do not delete a `u-` userpass user while keys remain under their name. The master token could register the name again and get those keys.
-* If your user policy has another name or you want another prefix, change `configs/blockchain_master.hcl` to match.
+Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can register any name that no userpass user has, so keep keys that no user owns (for example a service wallet) under names the registration service never registers, and do not delete a user while keys remain under their name.
 
 #### Migrating an existing deployment
 
@@ -162,9 +157,7 @@ Earlier versions of these policies let the master token write `identity/entity` 
 
    Remove what you find: reset a user's policies with `vault write auth/userpass/users/<username>/policies token_policies=blockchain_user` or delete the user, clear policies with `vault write identity/entity/id/<id> policies=""` (`identity/group/id/<id>` for groups), and revoke the tokens a login already has with `vault token revoke -mode=path auth/userpass/login/<username>`. Treat a wallet the master token imported as known to whoever held the token: create a new wallet and move its funds on chain.
 
-4. **Keep users registered without the prefix.** Their keys are under their current names, and the plugin cannot rename or move wallets and accounts (a mnemonic is never returned, and a wallet ID is part of its storage path). The new master policy cannot register names without `u-`, so it cannot take these users over. Do not delete them while keys remain under their names; if one is deleted, treat the name like a service name. Register new users with the prefix. If a user must move to a `u-` name, register the new name and have them create a new wallet and move their funds on chain; the old keys stay under the old name.
-
-5. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, names without `u-`, policies other than `blockchain_user`, and wallet create and import all return `403`.
+4. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, policies other than `blockchain_user`, and wallet create and import all return `403`.
 
    ```bash
    sed "s/<userpass_accessor>/$ACC/g" configs/blockchain_user.hcl | vault policy write blockchain_user -
@@ -173,7 +166,7 @@ Earlier versions of these policies let the master token write `identity/entity` 
 
    Existing master and user tokens follow the new policies on their next request.
 
-6. **Replace the master token if it may have leaked** or step 3 found anything. Create a new one for the registration service (`vault token create -policy=blockchain_master`, or through the auth method the service uses), switch the service to it, then revoke the old one with `vault token revoke -accessor <accessor>`.
+5. **Replace the master token if it may have leaked** or step 3 found anything. Create a new one for the registration service (`vault token create -policy=blockchain_master`, or through the auth method the service uses), switch the service to it, then revoke the old one with `vault token revoke -accessor <accessor>`.
 
 Grant `blockchain_byok` as a token policy of the operator's login, not on an entity or group.
 

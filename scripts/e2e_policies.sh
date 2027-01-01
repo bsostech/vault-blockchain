@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end checks of the policies in configs/ against a live Vault with the plugin mounted at blockchain/.
 #
-# Covers: the master token registering users with the u- prefix and only the user policy; users reaching
-# only their own wallets and accounts; the master token failing to take over a user's keys by giving a
-# login another policy, renaming or moving entities and aliases, changing a password or policy, importing
-# a mnemonic, registering a service name such as treasury, or creating wallets; users registered without
-# the prefix still working; the commented deny rules in configs/blockchain_user.hcl; and an unsubstituted
+# Covers: the master token registering users with only the user policy; users reaching only their own
+# wallets and accounts; the master token failing to take over a user's keys by giving a login another
+# policy, renaming or moving entities and aliases, changing a password or policy, or creating or
+# importing wallets; the commented deny rules in configs/blockchain_user.hcl; and an unsubstituted
 # <userpass_accessor> granting nothing.
 #
 # Needs: curl, jq, openssl, and a Vault whose root token is in VAULT_TOKEN.
@@ -94,12 +93,11 @@ root POST "auth/token/create" '{"policies":["blockchain_master"]}'
 MASTER="$(printf '%s' "$BODY" | jq -r .auth.client_token)"
 [ -n "$MASTER" ] && [ "$MASTER" != null ] && ok "master token created" || bad "master token not created"
 
-ALICE="u-alice$RUN"
-ALICE2="u-alice$RUN-2" # shares ALICE's name as a prefix
-BOB="u-bob$RUN"
+ALICE="alice$RUN"
+ALICE2="alice$RUN-2" # starts with ALICE's name
+BOB="bob$RUN"
 TREASURY="treasury$RUN" # a service wallet no user owns
 HOT="hot$RUN"           # a service account no user owns
-LEGACY="legacy$RUN"     # a user registered before the u- prefix
 
 section "registration and own keys"
 make_user "$MASTER" "$ALICE" blockchain_user
@@ -150,31 +148,12 @@ expect_status "a name that extends another user's name does not reach that user'
 api POST "$MOUNT/wallets/$ALICE2/accounts" "$ALICE_TOKEN"
 expect_status "a user does not reach a wallet whose name extends theirs" 403
 
-section "prefix: the master token cannot reach names without u-"
+section "the master token cannot create or import wallets"
 root POST "$MOUNT/wallets/$TREASURY/create"
 expect_status "root creates service wallet $TREASURY" 200
 root POST "$MOUNT/accounts/$HOT/address"
 expect_status "root creates service account $HOT" 200
-UPPER_TREASURY="$(printf '%s' "$TREASURY" | tr a-z A-Z)"
-for u in "$TREASURY" "$UPPER_TREASURY" "$HOT" "alice$RUN" "uu-carol$RUN" "xu-carol$RUN" "uU-carol$RUN"; do
-	make_user "$MASTER" "$u" blockchain_user
-	expect_status "master cannot register $u" 403
-done
-expect_missing_user "$TREASURY has no userpass user" "$TREASURY"
-STATUS="$(curl -sS --path-as-is -o /dev/null -w '%{http_code}' -X POST -H "X-Vault-Token: $MASTER" \
-	-d "$(jq -n --arg p "$PASSWORD" '{password:$p,token_policies:"blockchain_user"}')" \
-	"$VAULT_ADDR/v1/auth/userpass/users/u-x$RUN/../$TREASURY")"
-[ "$STATUS" != 204 ] && [ "$STATUS" != 200 ] && ok "master cannot reach $TREASURY through u-x/../ (HTTP $STATUS)" || bad "u-x/../$TREASURY answered HTTP $STATUS"
-expect_missing_user "$TREASURY still has no userpass user" "$TREASURY"
-make_user "$MASTER" "U-carol$RUN" blockchain_user
-info "master registers U-carol$RUN: HTTP $STATUS"
-root LIST "auth/userpass/users"
-if printf '%s' "$BODY" | jq -e --arg n "u-carol$RUN" --arg u "U-carol$RUN" '.data.keys | index($n) != null and index($u) == null' >/dev/null; then
-	ok "userpass stores U-carol$RUN as u-carol$RUN, still under the prefix"
-else
-	bad "U-carol$RUN was not stored as u-carol$RUN" "$BODY"
-fi
-for w in "$TREASURY" "u-carol$RUN" "alice$RUN"; do
+for w in "$TREASURY" "new$RUN"; do
 	api POST "$MOUNT/wallets/$w/create" "$MASTER"
 	expect_status "master cannot create wallet $w" 403
 	api POST "$MOUNT/wallets/$w/import" "$MASTER" "$IMPORT"
@@ -199,10 +178,10 @@ for body in \
 	'{"token_policies":"root"}' \
 	'{"Token_Policies":"blockchain_byok"}' \
 	'{"token_policies":" blockchain_byok"}'; do
-	api POST "auth/userpass/users/u-eve$RUN" "$MASTER" "$(printf '%s' "$body" | jq -c --arg p "$PASSWORD" '. + {password:$p}')"
+	api POST "auth/userpass/users/eve$RUN" "$MASTER" "$(printf '%s' "$body" | jq -c --arg p "$PASSWORD" '. + {password:$p}')"
 	expect_status "master cannot register a user with $body" 403
 done
-expect_missing_user "u-eve$RUN was never created" "u-eve$RUN"
+expect_missing_user "eve$RUN was never created" "eve$RUN"
 
 section "the master token cannot change identities"
 root POST "identity/lookup/entity" "$(jq -n --arg n "$ALICE" --arg a "$ACCESSOR" '{alias_name:$n,alias_mount_accessor:$a}')"
@@ -247,7 +226,7 @@ api LIST "auth/userpass/users" "$MASTER"
 expect_status "master cannot list users" 403
 api POST "$MOUNT/wallets/$ALICE/accounts/0/sign-hash" "$MASTER" "$(jq -n --arg h "$HASH" '{hash:$h}')"
 expect_status "master cannot sign with a user's wallet" 403
-api POST "$MOUNT/accounts/u-new$RUN/address" "$MASTER"
+api POST "$MOUNT/accounts/new$RUN/address" "$MASTER"
 expect_status "master cannot create single-key accounts" 403
 api POST "$MOUNT/byok/export/wallet/$ALICE" "$MASTER" '{}'
 expect_status "master cannot export" 403
@@ -258,52 +237,34 @@ expect_status "master cannot rewrite policies" 403
 api POST "$MOUNT/accounts/$ALICE/sign" "$(login "$ALICE")" "$(jq -n --arg d "$DATA" '{data:$d}')"
 expect_status "the user still signs after all of the above" 200
 
-section "users registered without the prefix"
-make_user "$VAULT_TOKEN" "$LEGACY" blockchain_user
-expect_status "root registers $LEGACY, as the master token could before" 204
-LEGACY_TOKEN="$(login "$LEGACY")"
-api POST "$MOUNT/wallets/$LEGACY/create" "$LEGACY_TOKEN"
-expect_status "$LEGACY creates their wallet" 200
-api POST "$MOUNT/wallets/$LEGACY/accounts" "$LEGACY_TOKEN"
-expect_status "$LEGACY derives an account" 200
-api POST "$MOUNT/wallets/$LEGACY/accounts/0/sign-hash" "$LEGACY_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
-expect_status "$LEGACY signs" 200
-make_user "$MASTER" "$LEGACY" blockchain_user
-expect_status "master cannot overwrite $LEGACY" 403
-api POST "auth/userpass/users/$LEGACY/password" "$MASTER" '{"password":"changed"}'
-expect_status "master cannot change $LEGACY's password" 403
-api POST "$MOUNT/wallets/$LEGACY/accounts" "$ALICE_TOKEN"
-expect_status "another user cannot reach $LEGACY's wallet" 403
-
 section "deny rules in configs/blockchain_user.hcl"
-make_user "$VAULT_TOKEN" "u-dan$RUN" "e2e-user-deny-$RUN"
-DAN_TOKEN="$(login "u-dan$RUN")"
-api POST "$MOUNT/accounts/u-dan$RUN/address" "$DAN_TOKEN"
+make_user "$VAULT_TOKEN" "dan$RUN" "e2e-user-deny-$RUN"
+DAN_TOKEN="$(login "dan$RUN")"
+api POST "$MOUNT/accounts/dan$RUN/address" "$DAN_TOKEN"
 expect_status "user with the deny rules creates their account" 200
-api POST "$MOUNT/accounts/u-dan$RUN/sign" "$DAN_TOKEN" "$(jq -n --arg d "$DATA" '{data:$d}')"
+api POST "$MOUNT/accounts/dan$RUN/sign" "$DAN_TOKEN" "$(jq -n --arg d "$DATA" '{data:$d}')"
 expect_status "deny rule blocks sign" 403
-api POST "$MOUNT/accounts/u-dan$RUN/sign-hash" "$DAN_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+api POST "$MOUNT/accounts/dan$RUN/sign-hash" "$DAN_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
 expect_status "deny rule blocks sign-hash" 403
-api POST "$MOUNT/accounts/u-dan$RUN/sign-tx/legacy" "$DAN_TOKEN" \
+api POST "$MOUNT/accounts/dan$RUN/sign-tx/legacy" "$DAN_TOKEN" \
 	'{"to":"0x0000000000000000000000000000000000000001","value":"0","nonce":"0","gas_limit":"21000","gas_price":"1","chain_id":"1"}'
 expect_status "sign-tx is still allowed" 200
-api POST "$MOUNT/wallets/u-dan$RUN/create" "$DAN_TOKEN"
-api POST "$MOUNT/wallets/u-dan$RUN/accounts" "$DAN_TOKEN"
-api POST "$MOUNT/wallets/u-dan$RUN/accounts/0/sign" "$DAN_TOKEN" "$(jq -n --arg d "$DATA" '{data:$d}')"
+api POST "$MOUNT/wallets/dan$RUN/create" "$DAN_TOKEN"
+api POST "$MOUNT/wallets/dan$RUN/accounts" "$DAN_TOKEN"
+api POST "$MOUNT/wallets/dan$RUN/accounts/0/sign" "$DAN_TOKEN" "$(jq -n --arg d "$DATA" '{data:$d}')"
 expect_status "deny rule blocks sign on a wallet account" 403
 
 section "unsubstituted <userpass_accessor>"
-make_user "$VAULT_TOKEN" "u-raw$RUN" "e2e-user-raw-$RUN"
-api POST "$MOUNT/accounts/u-raw$RUN/address" "$(login "u-raw$RUN")"
+make_user "$VAULT_TOKEN" "raw$RUN" "e2e-user-raw-$RUN"
+api POST "$MOUNT/accounts/raw$RUN/address" "$(login "raw$RUN")"
 expect_status "the user policy with <userpass_accessor> left in grants nothing" 403
 
-section "known limit: a u- name that no userpass user has"
-# README: do not give u- names to keys no user owns, and do not delete a u- user while keys remain.
-root POST "$MOUNT/wallets/u-orphan$RUN/create"
-make_user "$MASTER" "u-orphan$RUN" blockchain_user
-info "master registers u-orphan$RUN, whose wallet root created: HTTP $STATUS"
-api POST "$MOUNT/wallets/u-orphan$RUN/accounts" "$(login "u-orphan$RUN")"
-info "u-orphan$RUN derives in that wallet: HTTP $STATUS"
+section "known limit: a name that no userpass user has"
+# README: keys are stored under the username, so whoever registers a free name gets its keys.
+make_user "$MASTER" "$TREASURY" blockchain_user
+info "master registers $TREASURY, whose wallet root created: HTTP $STATUS"
+api POST "$MOUNT/wallets/$TREASURY/accounts" "$(login "$TREASURY")"
+info "$TREASURY derives in that wallet: HTTP $STATUS"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
