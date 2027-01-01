@@ -4,8 +4,10 @@
 # Covers: the master token registering users with only the user policy; users reaching only their own
 # wallets and accounts; the master token failing to take over a user's keys by giving a login another
 # policy, renaming or moving entities and aliases, changing a password or policy, or creating or
-# importing wallets; the commented deny rules in configs/blockchain_user.hcl; and an unsubstituted
-# <userpass_accessor> granting nothing.
+# importing wallets; the commented deny rules in configs/blockchain_user.hcl; an unsubstituted
+# <userpass_accessor> granting nothing; scripts/disable_user.sh, run with the admin policy in its header,
+# stopping a user's tokens and logins and keeping the master token from registering the name, and
+# restoring the user; and deleting a user, after which the master token can register the name again.
 #
 # Needs: curl, jq, openssl, and a Vault whose root token is in VAULT_TOKEN.
 # It writes the policies blockchain_user and blockchain_master (the master policy names the user policy,
@@ -258,6 +260,73 @@ section "unsubstituted <userpass_accessor>"
 make_user "$VAULT_TOKEN" "raw$RUN" "e2e-user-raw-$RUN"
 api POST "$MOUNT/accounts/raw$RUN/address" "$(login "raw$RUN")"
 expect_status "the user policy with <userpass_accessor> left in grants nothing" 403
+
+section "disable and restore a user (scripts/disable_user.sh)"
+# The admin policy is the one in the script's header.
+put_policy "e2e-admin-$RUN" "$(sed -n 's/^#   \(path .*\)$/\1/p' "$ROOT_DIR/scripts/disable_user.sh")"
+root POST "auth/token/create" "$(jq -n --arg p "e2e-admin-$RUN" '{policies:[$p]}')"
+ADMIN="$(printf '%s' "$BODY" | jq -r .auth.client_token)"
+disable_user() { VAULT_ADDR="$VAULT_ADDR" VAULT_TOKEN="$ADMIN" bash "$ROOT_DIR/scripts/disable_user.sh" "$@" >"$WORK/disable.out" 2>&1; }
+CAROL="carol$RUN"
+make_user "$MASTER" "$CAROL" blockchain_user
+CAROL_TOKEN="$(login "$CAROL")"
+CAROL_TOKEN2="$(login "$CAROL")"
+api POST "$MOUNT/wallets/$CAROL/create" "$CAROL_TOKEN"
+api POST "$MOUNT/wallets/$CAROL/accounts" "$CAROL_TOKEN"
+CAROL_ADDR="$(printf '%s' "$BODY" | jq -r .data.address)"
+make_user "$MASTER" "$CAROL-2" blockchain_user # starts with CAROL's name
+CAROL2_TOKEN="$(login "$CAROL-2")"
+if disable_user disable "$CAROL"; then ok "disable_user.sh disable $CAROL with the admin policy"; else bad "disable_user.sh disable failed" "$(cat "$WORK/disable.out")"; fi
+api POST "$MOUNT/wallets/$CAROL/accounts/0/sign-hash" "$CAROL_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+expect_status "a token issued before disable no longer signs" 403
+api GET "auth/token/lookup-self" "$CAROL_TOKEN2"
+expect_status "every token of the user is revoked" 403
+api POST "auth/userpass/login/$CAROL" "" "$(jq -n --arg p "$PASSWORD" '{password:$p}')"
+[ "$STATUS" != 200 ] && ok "login with the old password is refused (HTTP $STATUS)" || bad "login with the old password still works"
+make_user "$MASTER" "$CAROL" blockchain_user
+expect_status "master cannot register the disabled user's name" 403
+api POST "auth/userpass/users/$CAROL/password" "$MASTER" "$(jq -n --arg p "$PASSWORD" '{password:$p}')"
+expect_status "master cannot set the disabled user's password" 403
+api GET "auth/token/lookup-self" "$CAROL2_TOKEN"
+expect_status "a user whose name starts with the disabled name keeps their token" 200
+root GET "auth/userpass/users/$CAROL"
+[ "$(printf '%s' "$BODY" | jq -c '(.data.token_policies // []) + (.data.policies // [])')" = "[]" ] && ok "the disabled user has no policies" || bad "the disabled user still has policies" "$BODY"
+root GET "$MOUNT/wallets/$CAROL/accounts/0"
+expect_status "the disabled user's keys are kept" 200
+if NEW_PASSWORD="$PASSWORD-new" disable_user restore "$CAROL"; then ok "disable_user.sh restore $CAROL"; else bad "disable_user.sh restore failed" "$(cat "$WORK/disable.out")"; fi
+api GET "auth/token/lookup-self" "$CAROL_TOKEN"
+expect_status "tokens revoked by disable stay revoked after restore" 403
+api POST "auth/userpass/login/$CAROL" "" "$(jq -n --arg p "$PASSWORD-new" '{password:$p}')"
+expect_status "the restored user logs in with the new password" 200
+CAROL_TOKEN="$(printf '%s' "$BODY" | jq -r .auth.client_token)"
+api POST "$MOUNT/wallets/$CAROL/accounts/0/sign-hash" "$CAROL_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+expect_status "the restored user signs with their wallet again" 200
+[ "$(printf '%s' "$BODY" | jq -r .data.address)" = "$CAROL_ADDR" ] && ok "with the same address as before" || bad "address changed after restore"
+make_user "$MASTER" "erin$RUN" blockchain_user
+if disable_user disable "erin$RUN"; then ok "disable_user.sh disables a user who never logged in"; else bad "disable of a user who never logged in failed" "$(cat "$WORK/disable.out")"; fi
+api POST "auth/userpass/login/erin$RUN" "" "$(jq -n --arg p "$PASSWORD" '{password:$p}')"
+[ "$STATUS" != 200 ] && ok "and that user cannot log in (HTTP $STATUS)" || bad "user who never logged in can still log in"
+if disable_user disable "nobody$RUN"; then bad "disable_user.sh accepted a user that does not exist"; else ok "disable_user.sh refuses a user that does not exist"; fi
+
+section "delete a user"
+DAVE="dave$RUN"
+make_user "$MASTER" "$DAVE" blockchain_user
+DAVE_TOKEN="$(login "$DAVE")"
+api POST "$MOUNT/wallets/$DAVE/create" "$DAVE_TOKEN"
+api POST "$MOUNT/wallets/$DAVE/accounts" "$DAVE_TOKEN"
+root DELETE "auth/userpass/users/$DAVE"
+expect_status "root deletes $DAVE" 204
+api GET "auth/token/lookup-self" "$DAVE_TOKEN"
+expect_status "deleting a user does not revoke their tokens" 200
+root PUT "sys/revoke-prefix/auth/userpass/login/$DAVE"
+expect_status "revoke the deleted user's tokens" 204
+api GET "auth/token/lookup-self" "$DAVE_TOKEN"
+expect_status "the deleted user's token no longer works" 403
+# Known risk, documented in README: the name is free again.
+make_user "$MASTER" "$DAVE" blockchain_user
+info "master registers the deleted name $DAVE again: HTTP $STATUS"
+api POST "$MOUNT/wallets/$DAVE/accounts/0/sign-hash" "$(login "$DAVE")" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+info "the new $DAVE signs with the deleted user's wallet: HTTP $STATUS"
 
 section "known limit: a name that no userpass user has"
 # README: keys are stored under the username, so whoever registers a free name gets its keys.

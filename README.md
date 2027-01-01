@@ -75,7 +75,46 @@ Why the policies are written this way:
 * `create` alone does not cover existing users, so the master token cannot change a user's password or policies, or delete or read them.
 * The master token cannot create or import wallets. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. Users create and import their own wallets under their own name.
 
-Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can register any name that no userpass user has, so keep keys that no user owns (for example a service wallet) under names the registration service never registers, and do not delete a user while keys remain under their name.
+Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can register any name that no userpass user has, so keep keys that no user owns (for example a service wallet) under names the registration service never registers, and read [Deleting and disabling users](#deleting-and-disabling-users) before you remove a user.
+
+#### Deleting and disabling users
+
+Read this before you remove a user. Whichever way you choose, you accept the risk that comes with it.
+
+Two facts decide what removing a user means:
+
+* A user's keys are stored under their userpass username, and the plugin has no endpoint to delete a wallet or an account. Removing the user does not remove the keys.
+* The master token can register any name that no userpass user has. Whoever registers the name of a removed user gets the keys stored under it. The entity alias also survives, so the new login joins the old entity.
+
+There are two ways to remove a user.
+
+**Disable (recommended by default).** `scripts/disable_user.sh disable <username>`, run with an admin token (the policy it needs is in the script's header; do not give it to the registration service). It:
+
+1. sets `disabled=true` on the user's entity, which stops every token of that entity at once and refuses logins;
+2. replaces the password with a random one that nobody learns;
+3. removes the user's policies;
+4. revokes every token issued by the user's logins (`sys/revoke-prefix/auth/userpass/login/<username>`). This step matters: a token keeps the policies it was issued with, so new password and policies alone leave it working until it expires, and enabling the entity again would bring it back.
+
+The userpass user stays, so the master token cannot register the name (`create` does not cover existing users) and cannot reach the keys. `scripts/disable_user.sh restore <username>` sets a new password (from `NEW_PASSWORD`, or a random one it prints once), gives back `blockchain_user` and enables the entity; the user logs in again and finds the same wallets and accounts. Tokens revoked by disable stay revoked.
+
+What you accept: the account and the keys remain in Vault for as long as you keep them. Any admin who can update userpass users and entities can restore the user, operators with `blockchain_byok` can still export the keys, and funds at the user's addresses stay there.
+
+**Delete.** For deployments that must remove the account completely:
+
+```bash
+vault token revoke -mode=path auth/userpass/login/<username>   # deleting the user does not revoke their tokens
+vault delete auth/userpass/users/<username>
+# optional: remove the entity and its aliases
+vault delete identity/entity/id/<entity id>
+```
+
+What you accept: the name is free again. The master token, or anyone who can create userpass users, can register it and sign with, or spend from, the keys left under it. Deleting the entity does not change this: the keys are found by name.
+
+**Recommended practice.**
+
+* Disable by default.
+* Delete only when a rule requires it. Before you delete, deal with the user's keys, because the plugin cannot destroy them: move the funds at every address of the user's wallets and accounts to addresses the user no longer controls, or export the keys to where they must go (see [BYOK](#api--byok-bring-your-own-key)), and confirm that nothing of value is left. Then revoke the tokens and delete the user.
+* If the name must stay unusable after deletion, register it again yourself as an admin and disable it with the script.
 
 #### Migrating an existing deployment
 
@@ -155,7 +194,7 @@ Earlier versions of these policies let the master token write `identity/entity` 
             | {time, path: .request.path, who: .auth.display_name, error}' audit.log
      ```
 
-   Remove what you find: reset a user's policies with `vault write auth/userpass/users/<username>/policies token_policies=blockchain_user` or delete the user, clear policies with `vault write identity/entity/id/<id> policies=""` (`identity/group/id/<id>` for groups), and revoke the tokens a login already has with `vault token revoke -mode=path auth/userpass/login/<username>`. Treat a wallet the master token imported as known to whoever held the token: create a new wallet and move its funds on chain.
+   Remove what you find: reset a user's policies with `vault write auth/userpass/users/<username>/policies token_policies=blockchain_user`, or disable or delete the user as in [Deleting and disabling users](#deleting-and-disabling-users), clear policies with `vault write identity/entity/id/<id> policies=""` (`identity/group/id/<id>` for groups), and revoke the tokens a login already has with `vault token revoke -mode=path auth/userpass/login/<username>`. Treat a wallet the master token imported as known to whoever held the token: create a new wallet and move its funds on chain.
 
 4. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, policies other than `blockchain_user`, and wallet create and import all return `403`.
 
