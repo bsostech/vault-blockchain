@@ -3,11 +3,12 @@
 #
 # Covers: the master token registering users with only the user policy; users reaching only their own
 # wallets and accounts; the master token failing to take over a user's keys by giving a login another
-# policy, renaming or moving entities and aliases, changing a password or policy, or creating or
-# importing wallets; the commented deny rules in configs/blockchain_user.hcl; an unsubstituted
-# <userpass_accessor> granting nothing; scripts/disable_user.sh, run with the admin policy in its header,
-# stopping a user's tokens and logins and keeping the master token from registering the name, and
-# restoring the user; and deleting a user, after which the master token can register the name again.
+# policy, renaming or moving entities and aliases, changing a password or policy, importing wallets,
+# or signing with the wallets it may create; the commented deny rules in configs/blockchain_user.hcl;
+# an unsubstituted <userpass_accessor> granting nothing; scripts/disable_user.sh, run with the admin
+# policy in its header, stopping a user's tokens and logins and keeping the master token from
+# registering the name, and restoring the user; and deleting a user, after which the master token can
+# register the name again.
 #
 # Needs: curl, jq, openssl, and a Vault whose root token is in VAULT_TOKEN.
 # It writes the policies blockchain_user and blockchain_master (the master policy names the user policy,
@@ -150,14 +151,37 @@ expect_status "a name that extends another user's name does not reach that user'
 api POST "$MOUNT/wallets/$ALICE2/accounts" "$ALICE_TOKEN"
 expect_status "a user does not reach a wallet whose name extends theirs" 403
 
-section "the master token cannot create or import wallets"
+section "the master token creates wallets, but cannot import, sign, or touch existing ones"
 root POST "$MOUNT/wallets/$TREASURY/create"
 expect_status "root creates service wallet $TREASURY" 200
 root POST "$MOUNT/accounts/$HOT/address"
 expect_status "root creates service account $HOT" 200
-for w in "$TREASURY" "new$RUN"; do
+NEWU="new$RUN"
+api POST "$MOUNT/wallets/$NEWU/create" "$MASTER"
+expect_status "master creates a wallet for $NEWU at registration" 200
+case "$BODY" in *abandon*|*mnemonic*) bad "the create response carries a mnemonic" ;; *) ok "the create response carries no mnemonic" ;; esac
+api POST "$MOUNT/wallets/$NEWU/accounts" "$MASTER"
+expect_status "master cannot derive in the wallet it created" 403
+api GET "$MOUNT/wallets/$NEWU/accounts/" "$MASTER"
+expect_status "master cannot read the wallet it created" 403
+make_user "$MASTER" "$NEWU" blockchain_user
+expect_status "master registers $NEWU" 204
+NEWU_TOKEN="$(login "$NEWU")"
+api POST "$MOUNT/wallets/$NEWU/accounts" "$NEWU_TOKEN"
+expect_status "$NEWU derives in the wallet the master token created" 200
+api POST "$MOUNT/wallets/$NEWU/accounts/0/sign-hash" "$MASTER" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+expect_status "master cannot sign with the wallet it created" 403
+api POST "$MOUNT/wallets/$NEWU/accounts/0/sign-hash" "$NEWU_TOKEN" "$(jq -n --arg h "$HASH" '{hash:$h}')"
+expect_status "$NEWU signs with it" 200
+root GET "$MOUNT/wallets/$ALICE/accounts/0"
+ALICE_ADDR0="$(printf '%s' "$BODY" | jq -r .data.address)"
+for w in "$ALICE" "$TREASURY" "$NEWU"; do
 	api POST "$MOUNT/wallets/$w/create" "$MASTER"
-	expect_status "master cannot create wallet $w" 403
+	expect_status "master creating wallet $w again is refused" 409
+done
+root GET "$MOUNT/wallets/$ALICE/accounts/0"
+[ "$(printf '%s' "$BODY" | jq -r .data.address)" = "$ALICE_ADDR0" ] && ok "$ALICE's wallet is unchanged" || bad "$ALICE's wallet changed"
+for w in "$TREASURY" "$NEWU" "other$RUN"; do
 	api POST "$MOUNT/wallets/$w/import" "$MASTER" "$IMPORT"
 	expect_status "master cannot import a mnemonic as wallet $w" 403
 done
@@ -165,6 +189,8 @@ api POST "$MOUNT/wallets/$TREASURY/accounts" "$MASTER"
 expect_status "master cannot derive in $TREASURY" 403
 api POST "$MOUNT/accounts/$HOT/sign" "$MASTER" "$(jq -n --arg d "$DATA" '{data:$d}')"
 expect_status "master cannot sign with $HOT" 403
+api POST "$MOUNT/accounts/$NEWU/address" "$MASTER"
+expect_status "master cannot create single-key accounts for a user" 403
 api POST "$MOUNT/wallets/$TREASURY/accounts" "$ALICE_TOKEN"
 expect_status "user cannot derive in $TREASURY" 403
 api POST "$MOUNT/accounts/$HOT/sign" "$ALICE_TOKEN" "$(jq -n --arg d "$DATA" '{data:$d}')"

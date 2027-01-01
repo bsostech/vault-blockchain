@@ -25,7 +25,7 @@ make build-local
 There are two types of Vault token used with this plugin: a **master token** and a **user token**. BYOK export needs a third, operator-only policy, `configs/blockchain_byok.hcl` (see [BYOK](#api--byok-bring-your-own-key)).
 Each user token is bound to its userpass username, so it can only operate keys under that name.
 
-The master token belongs to the registration service. It creates userpass users and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login. Users create their own wallets and accounts after they log in, under their own username.
+The master token belongs to the registration service. It creates userpass users and can give them only the user policy. It has no access to identity: Vault creates each user's entity and entity alias on their first login. It can create a wallet for a user at registration; users can also create their own wallets and accounts after they log in, under their own username.
 
 ```hcl
 # master token policy (see configs/blockchain_master.hcl)
@@ -44,6 +44,10 @@ path "blockchain/wallets/" {
 
 path "blockchain/accounts/" {
     capabilities = [ "list" ]
+}
+
+path "blockchain/wallets/+/create" {
+    capabilities = [ "create", "update" ]
 }
 ```
 
@@ -73,7 +77,7 @@ Why the policies are written this way:
 * The master policy has no `identity/*` paths. A token that can write `identity/entity` or `identity/entity-alias` can rename another user's entity or alias, or move their alias, and then use a login it created to sign with that user's keys. Vault policies cannot limit those writes to new records only, so `allowed_parameters` or `denied_parameters` on them do not prevent it.
 * `allowed_parameters` limits `token_policies` and `policies` to `blockchain_user`. Without it, the master token can create a user with `blockchain_byok` or any other policy and log in as that user.
 * `create` alone does not cover existing users, so the master token cannot change a user's password or policies, or delete or read them.
-* The master token cannot create or import wallets. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. Users create and import their own wallets under their own name.
+* The master token can create a wallet, but not import one. Vault generates a created wallet's mnemonic and never returns it, creating refuses a name that already has a wallet, and the master policy grants nothing else under `wallets/`, so the master token cannot sign with, derive in, or read the wallet it creates. If it could import, it would know the seed of a wallet it imports under a name that a user registers later. Users import their own mnemonics under their own name.
 
 Keys are stored under the userpass username, so whoever registers a name gets the keys already stored under it. The master token can register any name that no userpass user has, so keep keys that no user owns (for example a service wallet) under names the registration service never registers, and read [Deleting and disabling users](#deleting-and-disabling-users) before you remove a user.
 
@@ -196,7 +200,7 @@ Earlier versions of these policies let the master token write `identity/entity` 
 
    Remove what you find: reset a user's policies with `vault write auth/userpass/users/<username>/policies token_policies=blockchain_user`, or disable or delete the user as in [Deleting and disabling users](#deleting-and-disabling-users), clear policies with `vault write identity/entity/id/<id> policies=""` (`identity/group/id/<id>` for groups), and revoke the tokens a login already has with `vault token revoke -mode=path auth/userpass/login/<username>`. Treat a wallet the master token imported as known to whoever held the token: create a new wallet and move its funds on chain.
 
-4. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, policies other than `blockchain_user`, and wallet create and import all return `403`.
+4. **Write the new policies and update the registration service together.** With the new master policy, writes to `identity/*`, policies other than `blockchain_user`, and wallet import return `403`.
 
    ```bash
    sed "s/<userpass_accessor>/$ACC/g" configs/blockchain_user.hcl | vault policy write blockchain_user -
