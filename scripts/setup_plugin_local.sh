@@ -66,7 +66,10 @@ install_plugin() {
 }
 
 create_policy() {
-  vault policy write blockchain_user ./configs/blockchain_user.hcl
+  # The user policy binds keys to the userpass username, so it needs this mount's accessor.
+  local accessor
+  accessor="$(vault auth list -format=json | jq -r '.["userpass/"].accessor')"
+  sed "s/<userpass_accessor>/${accessor}/g" ./configs/blockchain_user.hcl | vault policy write blockchain_user -
   vault policy write blockchain_master ./configs/blockchain_master.hcl
 }
 
@@ -80,8 +83,8 @@ enable_userpass() {
 
 # VAULT_TOKEN is exported above; no vault login needed for non-interactive use.
 install_plugin
-create_policy
 enable_userpass
+create_policy
 
 ACCESSOR=""
 if vault auth list -format=json 2>/dev/null | jq -e 'has("userpass/")' >/dev/null 2>&1; then

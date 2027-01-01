@@ -10,7 +10,7 @@
 #
 # Needs: curl, jq, openssl (3.2 or newer, for keccak-256), xxd, bc, and a Vault whose root token is in
 # VAULT_TOKEN.
-# It creates a userpass auth mount, two policies, and a few users and entities. Run it against a throwaway
+# It creates a userpass auth mount, two policies, and a few users. Run it against a throwaway
 # dev server, not a Vault you care about.
 #
 #   VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=<root token> bash scripts/e2e_byok.sh
@@ -122,8 +122,6 @@ else
 	ok "plugin already mounted at $MOUNT/"
 fi
 
-root PUT "sys/policies/acl/blockchain-user" "$(jq -n --rawfile p "$ROOT_DIR/configs/blockchain_user.hcl" '{policy:$p}')"
-expect_status "write configs/blockchain_user.hcl as policy blockchain-user" 204
 root PUT "sys/policies/acl/blockchain-byok" "$(jq -n --rawfile p "$ROOT_DIR/configs/blockchain_byok.hcl" '{policy:$p}')"
 expect_status "write configs/blockchain_byok.hcl as policy blockchain-byok" 204
 
@@ -131,26 +129,21 @@ root POST "sys/auth/userpass" '{"type":"userpass"}' # 400 when it already exists
 root GET "sys/auth"
 ACCESSOR="$(printf '%s' "$BODY" | jq -r '.data["userpass/"].accessor')"
 [ -n "$ACCESSOR" ] && [ "$ACCESSOR" != null ] && ok "userpass auth mount present" || bad "userpass auth mount missing"
+root PUT "sys/policies/acl/blockchain-user" "$(sed "s/<userpass_accessor>/$ACCESSOR/g" "$ROOT_DIR/configs/blockchain_user.hcl" | jq -Rs '{policy:.}')"
+expect_status "write configs/blockchain_user.hcl as policy blockchain-user" 204
 
 PASSWORD="$(openssl rand -hex 16)"
 ALICE="alice$RUN"
 BOB="bob$RUN"
-make_user() { # make_user USER POLICY [ENTITY]
+make_user() { # make_user USER POLICY. Vault creates the entity and alias on first login.
 	root POST "auth/userpass/users/$1" "$(jq -n --arg p "$PASSWORD" --arg pol "$2" '{password:$p,token_policies:$pol}')"
-	if [ -n "${3:-}" ]; then
-		root POST "identity/entity" "$(jq -n --arg n "$3" '{name:$n}')"
-		local id
-		id="$(printf '%s' "$BODY" | jq -r '.data.id // empty')"
-		if [ -z "$id" ]; then root GET "identity/entity/name/$3"; id="$(printf '%s' "$BODY" | jq -r .data.id)"; fi
-		root POST "identity/entity-alias" "$(jq -n --arg n "$1" --arg id "$id" --arg a "$ACCESSOR" '{name:$n,canonical_id:$id,mount_accessor:$a}')"
-	fi
 }
 login() { # login USER -> prints token
 	api POST "auth/userpass/login/$1" "" "$(jq -n --arg p "$PASSWORD" '{password:$p}')"
 	printf '%s' "$BODY" | jq -r .auth.client_token
 }
-make_user "$ALICE" blockchain-user "$ALICE"
-make_user "$BOB" blockchain-user "$BOB"
+make_user "$ALICE" blockchain-user
+make_user "$BOB" blockchain-user
 make_user "ops$RUN" blockchain-byok
 ALICE_TOKEN="$(login "$ALICE")"
 BOB_TOKEN="$(login "$BOB")"
